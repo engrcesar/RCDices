@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RCD solver</title>
+<meta name="description" content="Offline step-by-step reinforced concrete design solutions following Castro's Simplified RCD (2nd ed.) and NSCP 2015.">
+<meta name="theme-color" content="#d8d8d4">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RCD solver">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#151514,#ecebe6);--mute:light-dark(#5d5d58,#a9a8a1);--slab:light-dark(#d8d8d4,#2a2a28);--card:light-dark(#ffffff,#21211f);--line:light-dark(#b9b9b3,#45453f);--acc:#ffe600;--acc-ink:#151514;--bad:light-dark(#b3261e,#ff8a80);--ansbg:light-dark(#fffbd6,#2f2d16)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom,0px)}
+h1,h2,h3{line-height:1.08;margin:0}
+button,select,textarea,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px max(4vw,16px);padding-top:max(10px,env(safe-area-inset-top,0px));display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand img{width:30px;height:30px;border-radius:6px}
+.brand b{font-size:19px;font-weight:800}
+.chip{font-size:13px;font-weight:700;padding:4px 10px;border-radius:99px;background:var(--slab);white-space:nowrap}
+.chip.on{background:var(--acc);color:var(--acc-ink)}
+nav{display:flex;gap:4px;background:var(--slab);padding:4px;border-radius:8px;width:100%;max-width:560px}
+nav button{flex:1;min-height:40px;border:0;border-radius:6px;background:transparent;font-weight:700;font-size:15px}
+nav button[aria-selected=true]{background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.15)}
+
+main{max-width:1240px;margin:0 auto;padding:clamp(14px,2.4vw,28px) max(4vw,16px)}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(16px,2.4vw,28px);align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--slab);border-radius:8px;padding:clamp(14px,2vw,22px);display:grid;gap:14px}
+.panel h1{font-size:clamp(26px,3.2vw,38px);letter-spacing:-.02em}
+.panel p{margin:0;color:var(--mute)}
+label.l{font-size:14px;font-weight:700;display:block;margin-bottom:4px}
+.unit{font-weight:400;color:var(--mute)}
+input[type=number],input[type=text],input[type=password],select,textarea{width:100%;font-size:16px;border:1.5px solid var(--line);border-radius:6px;background:var(--card);padding:10px 12px;min-height:44px}
+textarea{min-height:88px;resize:vertical}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.fields .wide{grid-column:1/-1}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.btn{min-height:44px;padding:0 16px;border-radius:6px;border:1.5px solid var(--ink);background:transparent;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn.go{background:var(--acc);color:var(--acc-ink);border-color:var(--acc-ink);flex:1 1 180px;font-size:17px}
+.btn:disabled{opacity:.5;cursor:default}
+.btn svg{width:20px;height:20px}
+.msg{font-size:14px;color:var(--bad);margin:0}
+.msg:empty{display:none}
+.note{font-size:14px;color:var(--mute)}
+
+.sol{border:1.5px solid var(--ink);border-radius:8px;background:var(--card)}
+.solhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.solhead h2{font-size:19px;margin-right:auto}
+.small{min-height:40px;padding:0 12px;font-size:14px}
+#out{padding:2px 16px 18px;overflow-wrap:anywhere}
+#out h3{font-size:18px;margin:20px 0 8px}
+#out h4{font-size:15.5px;margin:18px 0 6px;padding:6px 10px;background:var(--slab);border-radius:5px}
+#out p{margin:8px 0}#out ul{margin:6px 0;padding-left:22px}#out li{margin:3px 0}
+#out blockquote{margin:10px 0;padding:8px 14px;border-left:6px solid var(--acc);background:var(--ansbg);border-radius:0 5px 5px 0}
+#out blockquote p{margin:4px 0}
+#out .katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0;margin:8px 0}
+#out .katex{font-size:1.04em}
+#out table{border-collapse:collapse;display:block;overflow-x:auto;font-size:14px;margin:8px 0}
+#out td,#out th{border:1px solid var(--line);padding:4px 8px;text-align:left;white-space:nowrap}
+#out p:first-child{margin-top:12px}
+.empty{padding:28px 16px;color:var(--mute);text-align:center}
+
+.drop{position:relative;border:2px dashed var(--line);border-radius:8px;background:var(--card);min-height:170px;display:grid;place-items:center;text-align:center;padding:14px}
+.drop.over{border-color:var(--ink)}
+.thumbs{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.thumbs figure{margin:0;position:relative}
+.thumbs img{display:block;max-height:200px;max-width:100%;border-radius:5px;border:1px solid var(--line)}
+.thumbs .x{position:absolute;top:6px;right:6px;width:32px;height:32px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:18px;line-height:32px;padding:0}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+
+.hist{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.hist button{width:100%;text-align:left;min-height:50px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:8px 12px}
+.hist b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist small{color:var(--mute)}
+.lower{margin-top:clamp(18px,3vw,32px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(16px,2.4vw,28px)}
+@media(max-width:900px){.lower{grid-template-columns:minmax(0,1fr)}}
+.lower h3{font-size:20px;margin-bottom:10px}
+.card{background:var(--slab);border-radius:8px;padding:16px}
+.set{max-width:680px;display:grid;gap:18px}
+.set section{background:var(--slab);border-radius:8px;padding:16px;display:grid;gap:10px}
+.set h2{font-size:20px}
+.set p{margin:0}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="icons/icon-192.png" alt=""><b>RCD solver</b></div>
+  <span class="chip" id="net">Checking…</span>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-calc" aria-selected="true" data-v="calc">Calculators</button>
+    <button role="tab" id="tab-photo" aria-selected="false" data-v="photo">Photo (AI)</button>
+    <button role="tab" id="tab-set" aria-selected="false" data-v="set">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <div class="grid" id="work">
+    <!-- calculators -->
+    <form class="panel" id="v-calc" autocomplete="off">
+      <h1>Step-by-step, offline</h1>
+      <p>Pick a problem type, enter the values, and get the solution in the book's steps and notation.</p>
+      <div>
+        <label class="l" for="pick">Problem type</label>
+        <select id="pick"></select>
+      </div>
+      <div class="fields" id="fields"></div>
+      <p class="msg" id="calcMsg"></p>
+      <div class="row">
+        <button class="btn go" type="submit">Solve step by step</button>
+        <button class="btn" type="button" id="reset">Example values</button>
+      </div>
+    </form>
+
+    <!-- photo -->
+    <form class="panel" id="v-photo" autocomplete="off" hidden>
+      <h1>Solve from a photo</h1>
+      <p>Needs internet and your own Anthropic API key (Settings). Uses pay-per-use API credit, not a Claude subscription.</p>
+      <div class="drop" id="drop">
+        <div id="dropEmpty"><b>Drop a photo here</b><div class="note">Up to 3 photos if the problem spans pages</div></div>
+        <div class="thumbs" id="thumbs" hidden></div>
+      </div>
+      <div class="row">
+        <label class="btn" for="cam"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Take photo</label>
+        <label class="btn" for="up"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>Upload</label>
+        <input type="file" id="cam" accept="image/*" capture="environment">
+        <input type="file" id="up" accept="image/*" multiple>
+      </div>
+      <div>
+        <label class="l" for="notes">Type the problem or add notes (optional)</label>
+        <textarea id="notes" placeholder="e.g. Solve part (b) only. Or type the whole problem here without a photo."></textarea>
+      </div>
+      <p class="msg" id="photoMsg"></p>
+      <div class="row"><button class="btn go" type="submit" id="aiGo">Solve with AI</button></div>
+    </form>
+
+    <!-- solution -->
+    <section class="sol" id="solBox" aria-live="polite">
+      <div class="solhead">
+        <h2>Solution</h2>
+        <span class="chip" id="status">Ready</span>
+        <button class="btn small" type="button" id="stop" hidden>Stop</button>
+        <button class="btn small" type="button" id="copy">Copy</button>
+      </div>
+      <div id="out"><div class="empty">Your solution will appear here.</div></div>
+    </section>
+  </div>
+
+  <div class="set" id="v-set" hidden>
+    <section>
+      <h2>Install</h2>
+      <p class="note">Install the app so it opens from your home screen and works without internet. Android/Chrome: use the button below or the browser menu → Install app. iPhone/iPad (Safari): Share → Add to Home Screen.</p>
+      <div class="row"><button class="btn" type="button" id="install" hidden>Install app</button><span class="chip" id="offlineState">Offline files: checking…</span></div>
+    </section>
+    <section>
+      <h2>Photo solving (optional)</h2>
+      <p class="note">Photo solving sends your photo to Anthropic's API with your own key. It's billed per use by Anthropic (console.anthropic.com), separately from any Claude subscription. The key is stored only on this device.</p>
+      <div>
+        <label class="l" for="key">Anthropic API key</label>
+        <input type="password" id="key" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+      </div>
+      <div>
+        <label class="l" for="model">Model</label>
+        <select id="model">
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (balanced, recommended)</option>
+          <option value="claude-opus-5-5">Claude Opus 5.5 (most careful, costs more)</option>
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 (fastest, cheapest)</option>
+        </select>
+      </div>
+      <div class="row"><button class="btn" type="button" id="saveKey">Save</button><button class="btn" type="button" id="delKey">Remove key</button><span class="chip" id="keyState"></span></div>
+    </section>
+    <section>
+      <h2>About</h2>
+      <p class="note">Calculators follow the procedures, notation and rounding of M.J.B. Castro, <i>Simplified Reinforced Concrete Design</i>, 2nd ed., with NSCP 2015 provisions. Check every answer before you use it. Version <span id="ver"></span>.</p>
+      <div class="row"><button class="btn" type="button" id="update">Check for update</button></div>
+    </section>
+  </div>
+
+  <div class="lower" id="lower">
+    <div>
+      <h3>Recent solutions</h3>
+      <ul class="hist" id="hist"></ul>
+      <p class="note" id="histNone">Solutions you make are kept here, on this device only.</p>
+    </div>
+    <div class="card">
+      <h3>Covered chapters</h3>
+      <div id="chs" class="note"></div>
+    </div>
+  </div>
+</main>
+
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="solvers.js"></script>
+<script src="prompt.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
