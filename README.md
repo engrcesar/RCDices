@@ -13,6 +13,6 @@ Open the GitHub Pages link on your phone.
 Open it once while online; after that it works offline.
 
 ## Update
-Edit the files, bump `VERSION` in `sw.js` (and `app.js`), and push. Installed apps pick up the new version the next time they're opened online.
+Edit the files and push to `main`. No reinstall is needed: the installed app fetches fresh files whenever it's opened online and shows a "new version is ready — Reload" notice. Offline, it keeps using the last saved copy. If you add a new file (e.g. a new icon), also add it to `FILES` in `sw.js` and bump `VERSION` there.
 
 Check every answer before using it.

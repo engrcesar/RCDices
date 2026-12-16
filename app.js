@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -204,14 +204,31 @@ addEventListener('online', net); addEventListener('offline', net); net();
 let deferred = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('install').hidden = false; });
 $('install').addEventListener('click', async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice.catch(() => {}); deferred = null; $('install').hidden = true; });
+function updateBar() {
+  if ($('upd')) return;
+  const bar = document.createElement('div'); bar.id = 'upd'; bar.setAttribute('role', 'status');
+  bar.innerHTML = '<span>A new version is ready.</span><button type="button" class="btn small" id="updGo">Reload</button>';
+  document.body.append(bar);
+  $('updGo').addEventListener('click', () => location.reload());
+}
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').then(reg => {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
     const ready = () => { $('offlineState').textContent = 'Offline files: ready'; };
     if (reg.active) ready();
     navigator.serviceWorker.ready.then(ready);
-    $('update').addEventListener('click', async () => { $('update').disabled = true; try { await reg.update(); $('update').textContent = 'Up to date — reload to apply any update'; } catch (e) { $('update').textContent = "Couldn't check (offline?)"; } $('update').disabled = false; });
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    check();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    $('update').addEventListener('click', async () => {
+      $('update').disabled = true;
+      try { await reg.update(); await fetch('index.html', { cache: 'no-cache' }); $('update').textContent = 'Checked — reload if a notice appears'; }
+      catch (e) { $('update').textContent = "Couldn't check (offline?)"; }
+      $('update').disabled = false;
+    });
   }).catch(() => { $('offlineState').textContent = 'Offline files: unavailable'; });
-  navigator.serviceWorker.addEventListener('controllerchange', () => { $('offlineState').textContent = 'Offline files: updated'; });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'updated') updateBar(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateBar(); });
 } else { $('offlineState').textContent = 'Offline files: open from the web address to enable'; }
 
 /* ---------- boot ---------- */
