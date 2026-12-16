@@ -92,6 +92,27 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
 .set section{background:var(--slab);border-radius:8px;padding:16px;display:grid;gap:10px}
 .set h2{font-size:20px}
 .set p{margin:0}
+.prog{position:relative;height:30px;border-radius:6px;background:var(--card);border:1px solid var(--line);overflow:hidden}
+.prog div{position:absolute;inset:0 auto 0 0;width:0;background:var(--acc);transition:width .2s}
+.prog span{position:relative;display:block;text-align:center;font-size:13px;font-weight:700;line-height:28px;color:var(--acc-ink)}
+.det{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:grid;gap:8px}
+.dethead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dethead .l{margin:0}.dethead select{flex:1;min-width:200px}
+.vals{display:flex;flex-wrap:wrap;gap:6px}
+.vals span{font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:4px 8px;border-radius:4px;background:var(--slab)}
+.vals .miss{background:transparent;border:1px dashed var(--bad);color:var(--bad)}
+.vals .as{background:transparent;border:1px dashed var(--mute);color:var(--mute)}
+input.auto,select.auto{border-color:#b8a200;box-shadow:inset 0 0 0 1px #b8a200}
+input.miss{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+input.as{border-style:dashed}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:0;font-size:15px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;font-weight:600}
+.adv{background:var(--slab);border-radius:8px}
+.adv summary{cursor:pointer;padding:14px 16px;font-weight:700;list-style:none;display:flex;align-items:center;gap:8px;min-height:44px}
+.adv summary::-webkit-details-marker{display:none}
+.adv summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.adv[open] summary::before{transform:rotate(45deg)}
+.advbody{padding:0 16px 16px;display:grid;gap:10px}.advbody h3{font-size:16px}
+.lower{grid-template-columns:minmax(0,1fr)!important;max-width:760px}
 #upd{position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom,0px));z-index:20;display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:calc(100% - 32px)}
 #upd .btn{border-color:var(--acc);background:var(--acc);color:var(--acc-ink)}
 </style>
@@ -102,7 +123,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <span class="chip" id="net">Checking…</span>
   <nav role="tablist" aria-label="Sections">
     <button role="tab" id="tab-calc" aria-selected="true" data-v="calc">Calculators</button>
-    <button role="tab" id="tab-photo" aria-selected="false" data-v="photo">Photo (AI)</button>
+    <button role="tab" id="tab-photo" aria-selected="false" data-v="photo">Scan</button>
     <button role="tab" id="tab-set" aria-selected="false" data-v="set">Settings</button>
   </nav>
 </header>
@@ -111,8 +132,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <div class="grid" id="work">
     <!-- calculators -->
     <form class="panel" id="v-calc" autocomplete="off">
-      <h1>Step-by-step, offline</h1>
-      <p>Pick a problem type, enter the values, and get the solution in the book's steps and notation.</p>
+      <h1>Calculators</h1>
       <div>
         <label class="l" for="pick">Problem type</label>
         <select id="pick"></select>
@@ -125,12 +145,11 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
       </div>
     </form>
 
-    <!-- photo -->
+    <!-- scan -->
     <form class="panel" id="v-photo" autocomplete="off" hidden>
-      <h1>Solve from a photo</h1>
-      <p>Needs internet and your own Anthropic API key (Settings). Uses pay-per-use API credit, not a Claude subscription.</p>
+      <h1>Scan a problem</h1>
       <div class="drop" id="drop">
-        <div id="dropEmpty"><b>Drop a photo here</b><div class="note">Up to 3 photos if the problem spans pages</div></div>
+        <div id="dropEmpty"><b>Photo of the problem</b><div class="note">Printed text reads best · up to 3 photos</div></div>
         <div class="thumbs" id="thumbs" hidden></div>
       </div>
       <div class="row">
@@ -139,12 +158,20 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
         <input type="file" id="cam" accept="image/*" capture="environment">
         <input type="file" id="up" accept="image/*" multiple>
       </div>
+      <div class="prog" id="prog" hidden><div id="progBar"></div><span id="progTxt">Reading…</span></div>
       <div>
-        <label class="l" for="notes">Type the problem or add notes (optional)</label>
-        <textarea id="notes" placeholder="e.g. Solve part (b) only. Or type the whole problem here without a photo."></textarea>
+        <label class="l" for="notes">Problem text <span class="unit">(read from the photo · edit or type)</span></label>
+        <textarea id="notes" rows="5" placeholder="A rectangular beam 300 mm wide has an effective depth of 500 mm…"></textarea>
+      </div>
+      <div class="det" id="det" hidden>
+        <div class="dethead"><span class="l">Detected</span><select id="detPick" aria-label="Problem type"></select></div>
+        <div class="vals" id="detVals"></div>
       </div>
       <p class="msg" id="photoMsg"></p>
-      <div class="row"><button class="btn go" type="submit" id="aiGo">Solve with AI</button></div>
+      <div class="row">
+        <button class="btn go" type="submit" id="scanGo">Read &amp; solve</button>
+        <button class="btn" type="button" id="aiGo" hidden>Solve with AI</button>
+      </div>
     </form>
 
     <!-- solution -->
@@ -161,43 +188,41 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
 
   <div class="set" id="v-set" hidden>
     <section>
-      <h2>Install</h2>
-      <p class="note">Install the app so it opens from your home screen and works without internet. Android/Chrome: use the button below or the browser menu → Install app. iPhone/iPad (Safari): Share → Add to Home Screen.</p>
-      <div class="row"><button class="btn" type="button" id="install" hidden>Install app</button><span class="chip" id="offlineState">Offline files: checking…</span></div>
+      <h2>Application</h2>
+      <dl class="kv">
+        <dt>Version</dt><dd id="ver"></dd>
+        <dt>Offline</dt><dd id="offlineState">Checking…</dd>
+        <dt>Reference</dt><dd>Castro, <i>Simplified RCD</i> 2nd ed. · NSCP 2015</dd>
+      </dl>
+      <div class="row"><button class="btn" type="button" id="install" hidden>Install app</button><button class="btn" type="button" id="update">Check for update</button></div>
     </section>
-    <section>
-      <h2>Photo solving (optional)</h2>
-      <p class="note">Photo solving sends your photo to Anthropic's API with your own key. It's billed per use by Anthropic (console.anthropic.com), separately from any Claude subscription. The key is stored only on this device.</p>
-      <div>
-        <label class="l" for="key">Anthropic API key</label>
-        <input type="password" id="key" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+    <details class="adv" id="adv">
+      <summary>Advanced</summary>
+      <div class="advbody">
+        <h3>AI solving</h3>
+        <p class="note">Optional. Uses your Anthropic API key; billed per use by Anthropic.</p>
+        <div>
+          <label class="l" for="key">API key</label>
+          <input type="password" id="key" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+        </div>
+        <div>
+          <label class="l" for="model">Model</label>
+          <select id="model">
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+            <option value="claude-opus-5-5">Claude Opus 5.5</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
+          </select>
+        </div>
+        <div class="row"><button class="btn" type="button" id="saveKey">Save</button><button class="btn" type="button" id="delKey">Remove</button><span class="chip" id="keyState"></span></div>
       </div>
-      <div>
-        <label class="l" for="model">Model</label>
-        <select id="model">
-          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (balanced, recommended)</option>
-          <option value="claude-opus-5-5">Claude Opus 5.5 (most careful, costs more)</option>
-          <option value="claude-haiku-5-5">Claude Haiku 5.5 (fastest, cheapest)</option>
-        </select>
-      </div>
-      <div class="row"><button class="btn" type="button" id="saveKey">Save</button><button class="btn" type="button" id="delKey">Remove key</button><span class="chip" id="keyState"></span></div>
-    </section>
-    <section>
-      <h2>About</h2>
-      <p class="note">Calculators follow the procedures, notation and rounding of M.J.B. Castro, <i>Simplified Reinforced Concrete Design</i>, 2nd ed., with NSCP 2015 provisions. Check every answer before you use it. Version <span id="ver"></span>.</p>
-      <div class="row"><button class="btn" type="button" id="update">Check for update</button></div>
-    </section>
+    </details>
   </div>
 
   <div class="lower" id="lower">
     <div>
-      <h3>Recent solutions</h3>
+      <h3>Recent</h3>
       <ul class="hist" id="hist"></ul>
-      <p class="note" id="histNone">Solutions you make are kept here, on this device only.</p>
-    </div>
-    <div class="card">
-      <h3>Covered chapters</h3>
-      <div id="chs" class="note"></div>
+      <p class="note" id="histNone">No solutions yet.</p>
     </div>
   </div>
 </main>
@@ -206,6 +231,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
 <script src="solvers.js"></script>
+<script src="parse.js"></script>
 <script src="prompt.js"></script>
 <script src="app.js"></script>
 </body>

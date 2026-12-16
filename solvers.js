@@ -189,6 +189,32 @@ function beamCapacity(v) {
   return D.md();
 }
 
+function beamBalanced(v) {
+  need(v, ['b', 'd', 'fc', 'fy']);
+  const { b, d, fc, fy } = v, B1 = beta1(fc);
+  const D = new Doc('Balanced and maximum steel of a rectangular beam', 2, '2.3.1');
+  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa, $E_s = 200{,}000$ MPa`]);
+  D.req(['Balanced condition: cb, ab, ρb, Asb, Mnb and φMnb', 'Maximum condition: ρmax, As,max and φMn,max']);
+  D.step('Balanced condition');
+  const cb = 600 * d / (600 + fy), ab = B1 * cb, rb = 0.85 * B1 * fc * 600 / (fy * (600 + fy)), Asb = rb * b * d;
+  D.eq(S`c_b = \frac{600d}{600 + f_y} = \frac{600(${g(d)})}{600 + ${g(fy)}} = ${f3(cb)}\ \text{mm},\qquad a_b = \beta_1 c_b = ${f3(ab)}\ \text{mm}`);
+  D.eq(S`\rho_b = 0.85\beta_1\frac{f'_c}{f_y}\left(\frac{600}{600 + f_y}\right) = 0.85(${f3(B1)})\frac{${g(fc)}}{${g(fy)}}\left(\frac{600}{600 + ${g(fy)}}\right) = ${f5(rb)}`);
+  D.eq(S`A_{sb} = \rho_b b d = ${f5(rb)}(${g(b)})(${g(d)}) = ${f3(Asb)}\ \text{mm}^2`);
+  const Mnb = 0.85 * fc * ab * b * (d - ab / 2) / 1e6;
+  D.eq(S`M_{nb} = 0.85f'_c a_b b\left(d - \tfrac{a_b}{2}\right) = 0.85(${g(fc)})(${f3(ab)})(${g(b)})\left(${g(d)} - \tfrac{${f3(ab)}}{2}\right) = ${f3(Mnb)}\ \text{kN·m}`);
+  D.eq(S`\phi M_{nb} = 0.65(${f3(Mnb)}) = ${f3(0.65 * Mnb)}\ \text{kN·m}\quad(\text{balanced: } f_s = f_y,\ \phi = 0.65)`);
+  D.step('Maximum condition (εt = 0.004)');
+  const mx = rectMax(D, b, d, fc, fy);
+  D.eq(S`A_{s,max} = \rho_{max} b d = ${f5(mx.rho)}(${g(b)})(${g(d)}) = ${f3(mx.As)}\ \text{mm}^2,\qquad M_{n,max} = ${f3(mx.Mn)}\ \text{kN·m}`);
+  D.a('(a)', S`$c_b = ${f3(cb)}$ mm, $a_b = ${f3(ab)}$ mm, $\rho_b = ${f5(rb)}$, $A_{sb} = ${f3(Asb)}\ \text{mm}^2$`);
+  D.a('(b)', S`$M_{nb} = ${f3(Mnb)}$ kN·m, $\phi M_{nb} = ${f3(0.65 * Mnb)}$ kN·m`);
+  D.a('(c)', S`$\rho_{max} = ${f5(mx.rho)}$, $A_{s,max} = ${f3(mx.As)}\ \text{mm}^2$`);
+  D.a('(d)', S`$M_{n,max} = ${f3(mx.Mn)}$ kN·m, $\phi M_{n,max} = ${f3(mx.M)}$ kN·m ($\phi = ${f3(mx.phi)}$)`);
+  D.ref('Castro, Simplified RCD 2nd ed., Sec. 2.3.1.1 (balanced) and 2.3.1.2 (maximum condition)');
+  D.ref('NSCP 2015 Table 421.2.2 (φ)');
+  return D.md();
+}
+
 /* =====================================================================
    CHAPTER 3 — T-beams and doubly reinforced beams
    ===================================================================== */
@@ -212,7 +238,8 @@ function tbeamRequiredAs(v) {
   D.eq(S`c_{max} = \tfrac{3}{7}d = ${f3(cm)}\ \text{mm},\qquad a = \beta_1 c_{max} = ${f3(mx.a)}\ \text{mm}`);
   if (mx.rect) D.eq(S`a \le t:\ M_{n,max} = 0.85f'_c a b_f\left(d - \tfrac{a}{2}\right) = ${f3(mx.Mn / 1e6)}\ \text{kN·m}`);
   else {
-    D.eq(S`z = a - t = ${f3(mx.z)}\ \text{mm};\quad C_1 = 0.85f'_c b_f t = ${f3(mx.C1 / 1000)}\ \text{kN},\quad C_2 = 0.85f'_c b_w z = ${f3(mx.C2 / 1000)}\ \text{kN}`);
+    D.eq(S`z = a - t = ${f3(mx.z)}\ \text{mm}`);
+    D.eq(S`C_1 = 0.85f'_c b_f t = ${f3(mx.C1 / 1000)}\ \text{kN},\qquad C_2 = 0.85f'_c b_w z = ${f3(mx.C2 / 1000)}\ \text{kN}`);
     D.eq(S`M_{n,max} = C_1\left(d - \tfrac{t}{2}\right) + C_2\left(d - t - \tfrac{z}{2}\right) = ${f3(mx.Mn / 1e6)}\ \text{kN·m}`);
   }
   D.eq(S`\phi = 0.65 + 0.25\,\frac{800 - f_y}{1000 - f_y} = ${f3(phm)},\qquad \phi M_{n,max} = ${f3(Mmax)}\ \text{kN·m}`);
@@ -292,6 +319,44 @@ function tbeamCapacity(v) {
   D.eq(S`\phi M_n = ${f3(phi)}(${f3(s.Mn / 1e6)}) = ${f3(M)}\ \text{kN·m}`);
   D.a('(a)', S`$\phi M_n = ${f3(M)}$ kN·m`);
   D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.2.2');
+  D.ref('NSCP 2015 Table 421.2.2 (φ)');
+  return D.md();
+}
+
+function tbeamBalanced(v) {
+  need(v, ['bf', 'bw', 't', 'd', 'fc', 'fy']);
+  const { bf, bw, t, d, fc, fy } = v, B1 = beta1(fc);
+  if (bf < bw) bad('Flange width bf must be at least bw.');
+  const D = new Doc('Balanced and maximum steel of a T-beam', 3, '3.2');
+  D.given([S`$b_f = ${g(bf)}$ mm, $b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`]);
+  D.req(['Balanced steel area and balanced moment capacity', 'Maximum steel area and maximum moment capacity']);
+  const show = (s, lbl) => {
+    if (s.rect) D.eq(S`a = ${f3(s.a)} \le t:\ C_c = 0.85f'_c a b_f = ${f3(s.Cc / 1000)}\ \text{kN},\quad M_{n${lbl}} = C_c\left(d - \tfrac{a}{2}\right) = ${f3(s.Mn / 1e6)}\ \text{kN·m}`);
+    else {
+      D.eq(S`a = ${f3(s.a)} > t \;\Rightarrow\; z = a - t = ${f3(s.z)}\ \text{mm}`);
+      D.eq(S`C_1 = 0.85f'_c b_f t = ${f3(s.C1 / 1000)}\ \text{kN},\qquad C_2 = 0.85f'_c b_w z = ${f3(s.C2 / 1000)}\ \text{kN}`);
+      D.eq(S`M_{n${lbl}} = C_1\left(d - \tfrac{t}{2}\right) + C_2\left(d - t - \tfrac{z}{2}\right) = ${f3(s.Mn / 1e6)}\ \text{kN·m}`);
+    }
+  };
+  D.step('Balanced steel area');
+  const cb = 600 * d / (600 + fy), sb = tMn(cb, bf, bw, t, d, fc, B1), Asb = sb.Cc / fy;
+  D.eq(S`c_b = \frac{600d}{600 + f_y} = \frac{600(${g(d)})}{600 + ${g(fy)}} = ${f3(cb)}\ \text{mm},\qquad a_b = \beta_1 c_b = ${f3(sb.a)}\ \text{mm}`);
+  show(sb, 'b');
+  D.eq(S`C_1 + C_2 = T:\ A_{sb} = \frac{C_c}{f_y} = \frac{${f3(sb.Cc)}}{${g(fy)}} = ${f3(Asb)}\ \text{mm}^2`);
+  D.step('Balanced moment capacity');
+  D.eq(S`\phi M_{nb} = 0.65(${f3(sb.Mn / 1e6)}) = ${f3(0.65 * sb.Mn / 1e6)}\ \text{kN·m}`);
+  D.step('Maximum steel area (εt = 0.004)');
+  const cm = 3 / 7 * d, sm = tMn(cm, bf, bw, t, d, fc, B1), Asm = sm.Cc / fy, phm = 0.65 + 0.25 * (800 - fy) / (1000 - fy);
+  D.eq(S`c_{max} = \tfrac{3}{7}d = ${f3(cm)}\ \text{mm},\qquad a = \beta_1 c_{max} = ${f3(sm.a)}\ \text{mm}`);
+  show(sm, ',max');
+  D.eq(S`A_{s,max} = \frac{C_c}{f_y} = ${f3(Asm)}\ \text{mm}^2`);
+  D.step('Maximum moment capacity');
+  D.eq(S`\phi = 0.65 + 0.25\,\frac{800 - f_y}{1000 - f_y} = ${f3(phm)},\qquad \phi M_{n,max} = ${f3(phm)}(${f3(sm.Mn / 1e6)}) = ${f3(phm * sm.Mn / 1e6)}\ \text{kN·m}`);
+  D.a('(a)', S`$A_{sb} = ${f3(Asb)}\ \text{mm}^2$`);
+  D.a('(b)', S`$M_{nb} = ${f3(sb.Mn / 1e6)}$ kN·m, $\phi M_{nb} = ${f3(0.65 * sb.Mn / 1e6)}$ kN·m`);
+  D.a('(c)', S`$A_{s,max} = ${f3(Asm)}\ \text{mm}^2$`);
+  D.a('(d)', S`$M_{n,max} = ${f3(sm.Mn / 1e6)}$ kN·m, $\phi M_{n,max} = ${f3(phm * sm.Mn / 1e6)}$ kN·m`);
+  D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.2 (T-beam analysis) and 3.2.2 (balanced condition)');
   D.ref('NSCP 2015 Table 421.2.2 (φ)');
   return D.md();
 }
@@ -786,8 +851,10 @@ const fcfy = [num('fc', "f'c", 'MPa', 28), num('fy', 'fy', 'MPa', 420)];
 const SOLVERS = [
   { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu', 'kN·m', 350), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
   { id: 'b-cap', ch: 2, title: 'Rectangular beam: φMn for given As', fn: beamCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 4, { opt: true }), num('db', 'Bar diameter', 'mm', 25, { opt: true })] },
+  { id: 'b-bal', ch: 2, title: 'Rectangular beam: balanced and maximum steel', fn: beamBalanced, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy] },
   { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu', 'kN·m', 500), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
   { id: 't-cap', ch: 3, title: 'T-beam: φMn for given As', fn: tbeamCapacity, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 6, { opt: true }), num('db', 'Bar diameter', 'mm', 28, { opt: true })] },
+  { id: 't-bal', ch: 3, title: 'T-beam: balanced and maximum steel', fn: tbeamBalanced, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 310), num('t', 't (flange)', 'mm', 110), num('d', 'd', 'mm', 460), num('fc', "f'c", 'MPa', 20.7), num('fy', 'fy', 'MPa', 414)] },
   { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu', 'kN·m', 600)] },
   { id: 'd-cap', ch: 3, title: 'Doubly reinforced: φMn for given steel', fn: doublyCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('As', 'As', 'mm²', 4000), num('Asp', "A's", 'mm²', 1200)] },
   { id: 'shear', ch: 5, title: 'Shear: vertical stirrup spacing', fn: stirrups, f: [num('bw', 'bw', 'mm', 300), num('d', 'd', 'mm', 500), num('fc', "f'c", 'MPa', 28), num('fyt', 'fyt', 'MPa', 275), num('Vu', 'Vu at critical section', 'kN', 250), num('ds', 'Stirrup diameter', 'mm', 10), num('legs', 'Number of legs', '', 2)] },

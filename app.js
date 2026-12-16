@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -51,7 +51,6 @@ const pick = $('pick');
 const byCh = {};
 SOLVERS.forEach(s => (byCh[s.ch] = byCh[s.ch] || []).push(s));
 pick.innerHTML = Object.keys(byCh).map(ch => `<optgroup label="Chapter ${ch}: ${CHAPTERS[ch]}">` + byCh[ch].map(s => `<option value="${s.id}">${s.title}</option>`).join('') + '</optgroup>').join('');
-$('chs').innerHTML = Object.keys(byCh).map(ch => `<div><b>Ch. ${ch}</b> — ${byCh[ch].map(s => s.title.replace(/^[^:]+:\s*/, '')).join('; ')}</div>`).join('');
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function solver() { return SOLVERS.find(s => s.id === pick.value) || SOLVERS[0]; }
@@ -96,7 +95,7 @@ function drawHist() {
   h.forEach((it, k) => {
     const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button'; b.dataset.k = k;
     const t = document.createElement('b'); t.textContent = titleOf(it.md);
-    const s = document.createElement('small'); s.textContent = (it.kind === 'ai' ? 'Photo (AI) · ' : 'Calculator · ') + new Date(it.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const s = document.createElement('small'); s.textContent = (it.kind === 'ai' ? 'AI · ' : '') + new Date(it.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     b.append(t, s); li.append(b); ul.append(li);
   });
 }
@@ -104,27 +103,31 @@ function record(md, kind) { const h = store.get(HK, []); h.unshift({ t: Date.now
 $('hist').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const it = store.get(HK, [])[+b.dataset.k]; if (!it) return; renderMd(it.md); setStatus('Saved'); $('solBox').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 $('copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(currentMd); setStatus('Copied'); } catch (e) { setStatus("Couldn't copy"); } });
 
-/* ---------- photo (AI) ---------- */
+/* ---------- scan: photo -> text (on-device) -> calculator ---------- */
 let images = [];
-async function toJpeg(file) {
+async function loadImg(file) {
   let src = await createImageBitmap(file).catch(() => null);
   if (!src) { const url = URL.createObjectURL(file); src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('bad image')); im.src = url; }); }
-  const k = Math.min(1, 1600 / Math.max(src.width, src.height));
-  const c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
-  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.85);
-}
-function drawThumbs() {
-  $('thumbs').hidden = !images.length; $('dropEmpty').hidden = !!images.length;
-  $('thumbs').innerHTML = images.map((u, k) => `<figure><img alt="Problem photo ${k + 1}" src="${u}"><button class="x" type="button" data-k="${k}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('');
+  return src;
 }
 async function addFiles(list) {
   $('photoMsg').textContent = '';
   for (const f of Array.from(list || [])) {
     if (images.length >= 3) { $('photoMsg').textContent = 'Up to 3 photos per problem.'; break; }
-    try { images.push(await toJpeg(f)); } catch (e) { $('photoMsg').textContent = "Couldn't open that image. Try a JPEG or PNG."; }
+    try {
+      const src = await loadImg(f);
+      const k = Math.min(1, 1600 / Math.max(src.width, src.height));
+      const c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+      c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+      images.push({ src, url: c.toDataURL('image/jpeg', 0.85) });
+    } catch (e) { $('photoMsg').textContent = "Couldn't open that image. Try a JPEG or PNG."; }
   }
   drawThumbs();
+  if (images.length) $('notes').value = '';
+}
+function drawThumbs() {
+  $('thumbs').hidden = !images.length; $('dropEmpty').hidden = !!images.length;
+  $('thumbs').innerHTML = images.map((im, k) => `<figure><img alt="Problem photo ${k + 1}" src="${im.url}"><button class="x" type="button" data-k="${k}" aria-label="Remove photo ${k + 1}">×</button></figure>`).join('');
 }
 $('thumbs').addEventListener('click', e => { const b = e.target.closest('.x'); if (b) { images.splice(+b.dataset.k, 1); drawThumbs(); } });
 for (const id of ['cam', 'up']) $(id).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
@@ -133,6 +136,142 @@ drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add(
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
+/* image clean-up for text recognition: grayscale, upscale, adaptive threshold (handles shaded problem boxes) */
+function binarize(src) {
+  const W = Math.max(1600, Math.min(2400, src.width * 2)), H = Math.round(src.height * W / src.width);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
+  const img = g.getImageData(0, 0, W, H), d = img.data, n = W * H, gray = new Float32Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) gray[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  const ii = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += gray[y * W + x]; ii[(y + 1) * (W + 1) + x + 1] = ii[y * (W + 1) + x + 1] + row; } }
+  const r = Math.max(8, Math.round(W / 32)), t = 0.15;
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1), cnt = (y1 - y0) * (x1 - x0);
+      const sum = ii[y1 * (W + 1) + x1] - ii[y0 * (W + 1) + x1] - ii[y1 * (W + 1) + x0] + ii[y0 * (W + 1) + x0];
+      const v = gray[y * W + x] * cnt < sum * (1 - t) ? 0 : 255, j = (y * W + x) * 4;
+      d[j] = d[j + 1] = d[j + 2] = v; d[j + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+let ocrWorker = null;
+function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.append(s); }); }
+function prog(frac, txt) { $('prog').hidden = false; $('progBar').style.width = Math.round(frac * 100) + '%'; $('progTxt').textContent = txt; }
+async function getWorker() {
+  if (ocrWorker) return ocrWorker;
+  await loadScript('vendor/tesseract/tesseract.min.js');
+  const base = new URL('vendor/tesseract/', location.href).href;
+  ocrWorker = await Tesseract.createWorker('eng', 1, {
+    workerPath: base + 'worker.min.js', corePath: base + 'core', langPath: base + 'lang', gzip: true, workerBlobURL: false,
+    logger: m => { if (m.status === 'recognizing text') prog(m.progress, `Reading text… ${Math.round(m.progress * 100)}%`); else if (/load|initializ/.test(m.status)) prog(Math.min(1, m.progress || 0) * 0.3, 'Preparing reader…'); }
+  });
+  return ocrWorker;
+}
+async function readPhotos() {
+  const w = await getWorker(), parts = [];
+  for (let k = 0; k < images.length; k++) {
+    prog(0, images.length > 1 ? `Reading photo ${k + 1} of ${images.length}…` : 'Reading text…');
+    const { data } = await w.recognize(binarize(images[k].src));
+    parts.push(data.text);
+  }
+  return parts.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/* detection */
+const detPick = $('detPick');
+detPick.innerHTML = pick.innerHTML;
+let detected = null;
+const LBL = k => ({ fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
+const KEEP = new Set(['legs', 'k', 'bdns', 'cover', 'dbt', 'ds', 'fsa', 'layers', 'alpha', 'bt', 'h_slab']);
+function plan(id, values, selects) {
+  const s = SOLVERS.find(x => x.id === id), rows = [];
+  for (const f of s.f) {
+    if (f.type === 'sel') { rows.push({ f, val: selects[f.k] != null ? selects[f.k] : f.def, st: selects[f.k] != null ? 'auto' : 'sel' }); continue; }
+    if (values[f.k] != null) rows.push({ f, val: values[f.k], st: 'auto' });
+    else if (KEEP.has(f.k) || (id === 'slab1' && f.k === 'h') || (id === 'slab2' && (f.k === 'alpha' || f.k === 'bt'))) rows.push({ f, val: f.def, st: f.opt && !f.def ? 'blank' : 'as' });
+    else rows.push({ f, val: '', st: f.opt ? 'blank' : 'miss' });
+  }
+  return rows;
+}
+function showDetect() {
+  const text = $('notes').value.trim();
+  if (!text) { $('det').hidden = true; detected = null; return; }
+  const r = RCDParse.analyze(text);
+  detected = { id: r.id, values: r.values, selects: r.selects };
+  detPick.value = r.id;
+  drawDetVals();
+  $('det').hidden = false;
+}
+function drawDetVals() {
+  if (!detected) return;
+  const rows = plan(detPick.value, detected.values, detected.selects);
+  $('detVals').innerHTML = rows.filter(r => r.st !== 'sel' && r.st !== 'blank').map(r => {
+    const cls = r.st === 'miss' ? 'miss' : r.st === 'as' ? 'as' : '';
+    const v = r.st === 'miss' ? '?' : (r.f.type === 'sel' ? (r.f.opts.find(o => String(o[0]) === String(r.val)) || [0, r.val])[1] : r.val);
+    return `<span class="${cls}" title="${r.st === 'as' ? 'assumed default' : r.st === 'miss' ? 'not found — enter it' : 'read from the text'}">${esc(LBL(r.f.k))} = ${esc(v)}${r.f.unit && r.st !== 'miss' ? ' ' + esc(r.f.unit) : ''}</span>`;
+  }).join('');
+}
+detPick.addEventListener('change', drawDetVals);
+let detT = 0;
+$('notes').addEventListener('input', () => { clearTimeout(detT); detT = setTimeout(showDetect, 300); });
+
+function openInCalculator(id, values, selects) {
+  pick.value = id; store.set('rcd.solver', id);
+  drawFields(true);
+  const rows = plan(id, values, selects); let missing = 0;
+  for (const r of rows) {
+    const el = $('f_' + r.f.k); if (!el) continue;
+    el.classList.remove('auto', 'miss', 'as');
+    el.value = r.val === '' ? '' : String(r.val);
+    if (r.st === 'auto') el.classList.add('auto');
+    if (r.st === 'as') el.classList.add('as');
+    if (r.st === 'miss') { el.classList.add('miss'); missing++; }
+  }
+  showView('calc');
+  if (missing) {
+    $('calcMsg').textContent = `Enter the ${missing} highlighted value${missing > 1 ? 's' : ''} not found in the text, then Solve.`;
+    const first = document.querySelector('#fields input.miss'); if (first) first.focus();
+    renderMd(''); setStatus('Needs input');
+  } else {
+    $('v-calc').requestSubmit();
+  }
+}
+$('fields').addEventListener('input', e => e.target.classList.remove('miss', 'auto', 'as'));
+
+$('v-photo').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('photoMsg').textContent = '';
+  let text = $('notes').value.trim();
+  try {
+    if (images.length && !text) {
+      $('scanGo').disabled = true;
+      text = await readPhotos();
+      $('notes').value = text;
+      $('prog').hidden = true;
+      if (!text) { $('photoMsg').textContent = "No text found. Retake the photo closer, flat and well lit."; return; }
+      showDetect();
+      $('photoMsg').textContent = '';
+      $('det').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      $('scanGo').textContent = 'Solve';
+      return;                                     // let the user review what was read first
+    }
+    if (!text) { $('photoMsg').textContent = 'Take a photo of the problem, or type it in the box.'; return; }
+    if (!detected) showDetect();
+    openInCalculator(detPick.value, detected.values, detected.selects);
+  } catch (err) {
+    $('prog').hidden = true;
+    $('photoMsg').textContent = 'Could not read the photo: ' + err.message;
+  } finally { $('scanGo').disabled = false; }
+});
+function resetScanBtn() { $('scanGo').textContent = images.length && !$('notes').value.trim() ? 'Read photo' : 'Solve'; }
+['input', 'change'].forEach(ev => $('notes').addEventListener(ev, resetScanBtn));
+const _draw = drawThumbs; drawThumbs = function () { _draw(); resetScanBtn(); };
+
+/* optional AI solving (API key) */
 let ctrl = null;
 async function callClaude(content, onStep) {
   const key = store.get('rcd.key', ''), model = store.get('rcd.model', 'claude-sonnet-5-5');
@@ -146,52 +285,43 @@ async function callClaude(content, onStep) {
       body: JSON.stringify({ model, max_tokens: 8000, system: AI.SYS, tools, messages })
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { const m = j && j.error && j.error.message ? j.error.message : 'HTTP ' + r.status; const e = new Error(m); e.status = r.status; throw e; }
+    if (!r.ok) { const e = new Error(j && j.error && j.error.message ? j.error.message : 'HTTP ' + r.status); e.status = r.status; throw e; }
     const blocks = j.content || [];
     text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n');
     const uses = blocks.filter(b => b.type === 'tool_use');
     if (j.stop_reason !== 'tool_use' || !uses.length) return text;
     messages.push({ role: 'assistant', content: blocks });
-    const results = uses.map(u => {
+    messages.push({ role: 'user', content: uses.map(u => {
       const t = AI.AI_TOOLS.find(x => x.name === u.name);
       let out; try { out = t ? t.execute(u.input || {}) : { error: 'unknown tool' }; } catch (e) { out = { error: e.message }; }
-      calls++;
-      return { type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out) };
-    });
-    messages.push({ role: 'user', content: results });
+      calls++; return { type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out) };
+    }) });
     onStep(calls);
   }
-  return text || 'The solver stopped after too many steps. Try again or simplify the request.';
+  return text || 'The solver stopped after too many steps.';
 }
-$('v-photo').addEventListener('submit', async e => {
-  e.preventDefault();
+function aiAvailable() { $('aiGo').hidden = !store.get('rcd.key', ''); }
+$('aiGo').addEventListener('click', async () => {
   $('photoMsg').textContent = '';
   const notes = $('notes').value.trim();
-  if (!images.length && !notes) { $('photoMsg').textContent = 'Add a photo of the problem, or type it in the box.'; return; }
-  if (!store.get('rcd.key', '')) { $('photoMsg').textContent = 'Add your Anthropic API key in Settings first. The calculators work without it.'; return; }
-  if (!navigator.onLine) { $('photoMsg').textContent = "You're offline. Photo solving needs internet; the calculators work offline."; return; }
-  const content = images.map(u => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: u.split(',')[1] } }));
-  content.push({ type: 'text', text: (images.length ? images.length + ' photo(s) of the problem are attached.' : 'No photo; the problem is typed below.') + '\n' + (notes ? 'Student notes / typed problem:\n' + notes : 'No notes.') + '\n\nSolve it now in the required format.' });
+  if (!images.length && !notes) { $('photoMsg').textContent = 'Take a photo of the problem, or type it in the box.'; return; }
+  if (!navigator.onLine) { $('photoMsg').textContent = 'AI solving needs internet.'; return; }
+  const content = images.map(im => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: im.url.split(',')[1] } }));
+  content.push({ type: 'text', text: (images.length ? images.length + ' photo(s) of the problem are attached.' : 'No photo; the problem is typed below.') + '\n' + (notes ? 'Problem text / notes:\n' + notes : '') + '\n\nSolve it now in the required format.' });
   ctrl = new AbortController();
-  $('aiGo').disabled = true; $('stop').hidden = false; setStatus('Reading the photo…', true);
-  renderMd('_Working… this usually takes 20–60 seconds._');
+  $('aiGo').disabled = true; $('stop').hidden = false; setStatus('AI: reading…', true);
+  renderMd('_Working…_');
   if (matchMedia('(max-width:900px)').matches) $('solBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  try {
-    const md = await callClaude(content, n => setStatus(`Solving… ${n} calculation${n > 1 ? 's' : ''}`, true));
-    renderMd(md); setStatus('Done'); record(md, 'ai');
-  } catch (err) {
+  try { const md = await callClaude(content, n => setStatus(`AI: solving… ${n}`, true)); renderMd(md); setStatus('Done'); record(md, 'ai'); }
+  catch (err) {
     if (err.name === 'AbortError') { setStatus('Stopped'); renderMd(''); }
-    else {
-      setStatus('Error');
-      $('photoMsg').textContent = err.status === 401 ? 'The API key was rejected. Check it in Settings.' : err.status === 429 ? 'Rate limit or credit limit reached. Wait a moment or check your Anthropic balance.' : (err.message === 'Failed to fetch' ? "Couldn't reach Anthropic. Check your internet connection." : 'Error: ' + err.message);
-      renderMd('');
-    }
+    else { setStatus('Error'); renderMd(''); $('photoMsg').textContent = err.status === 401 ? 'API key rejected.' : err.status === 429 ? 'Rate or credit limit reached.' : (err.message === 'Failed to fetch' ? "Couldn't reach Anthropic." : err.message); }
   } finally { $('aiGo').disabled = false; $('stop').hidden = true; ctrl = null; }
 });
 $('stop').addEventListener('click', () => ctrl && ctrl.abort());
 
 /* ---------- settings ---------- */
-function keyState() { const k = store.get('rcd.key', ''); $('keyState').textContent = k ? 'Key saved (…' + k.slice(-4) + ')' : 'No key'; }
+function keyState() { const k = store.get('rcd.key', ''); $('keyState').textContent = k ? 'Saved (…' + k.slice(-4) + ')' : 'Not set'; aiAvailable(); }
 $('model').value = store.get('rcd.model', 'claude-sonnet-5-5');
 $('saveKey').addEventListener('click', () => { const k = $('key').value.trim(); if (k) store.set('rcd.key', k); store.set('rcd.model', $('model').value); $('key').value = ''; keyState(); });
 $('model').addEventListener('change', () => store.set('rcd.model', $('model').value));
@@ -214,7 +344,7 @@ function updateBar() {
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
-    const ready = () => { $('offlineState').textContent = 'Offline files: ready'; };
+    const ready = () => { $('offlineState').textContent = 'Ready'; };
     if (reg.active) ready();
     navigator.serviceWorker.ready.then(ready);
     const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
@@ -226,10 +356,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       catch (e) { $('update').textContent = "Couldn't check (offline?)"; }
       $('update').disabled = false;
     });
-  }).catch(() => { $('offlineState').textContent = 'Offline files: unavailable'; });
+  }).catch(() => { $('offlineState').textContent = 'Unavailable'; });
   navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'updated') updateBar(); });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateBar(); });
-} else { $('offlineState').textContent = 'Offline files: open from the web address to enable'; }
+} else { $('offlineState').textContent = 'Open from the web address to enable'; }
 
 /* ---------- boot ---------- */
 const sv = store.get('rcd.solver', SOLVERS[0].id); if (SOLVERS.some(s => s.id === sv)) pick.value = sv;
