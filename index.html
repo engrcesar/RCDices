@@ -99,8 +99,10 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
 .dethead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dethead .l{margin:0}.dethead select{flex:1;min-width:200px}
 .vals{display:flex;flex-wrap:wrap;gap:6px}
 .vals span{font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:4px 8px;border-radius:4px;background:var(--slab)}
-.vals .mv{display:inline-flex;align-items:center;gap:6px;font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:2px 4px 2px 8px;border-radius:4px;border:1px dashed var(--bad);color:var(--bad)}
-.vals .mv input{width:90px;min-height:36px;padding:4px 8px;font-size:16px;border:1.5px solid var(--bad);border-radius:4px;background:var(--card);color:var(--ink)}
+.vals .mv{display:inline-flex;align-items:center;gap:6px;font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:2px 4px 2px 8px;border-radius:4px;background:var(--slab)}
+.vals .mv input{width:88px;min-height:36px;padding:4px 6px;font:15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
+.vals .mv.miss{background:transparent;border:1px dashed var(--bad);color:var(--bad)}.vals .mv.miss input{border:1.5px solid var(--bad)}
+.vals .mv.as{background:transparent;border:1px dashed var(--mute)}
 .vals .mv small{color:var(--mute)}
 .vals .typed{outline:1px solid var(--line)}
 .vals .miss{background:transparent;border:1px dashed var(--bad);color:var(--bad)}
@@ -153,7 +155,7 @@ input.as{border-style:dashed}
     <form class="panel" id="v-photo" autocomplete="off" hidden>
       <h1>Scan a problem</h1>
       <div class="drop" id="drop">
-        <div id="dropEmpty"><b>Photo of the problem</b><div class="note">Printed text reads best · up to 3 photos</div></div>
+        <div id="dropEmpty"><b>Photo of the problem</b><div class="note">Printed text reads best · on a screen? upload a screenshot</div></div>
         <div class="thumbs" id="thumbs" hidden></div>
       </div>
       <div class="row">

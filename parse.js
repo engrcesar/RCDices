@@ -36,15 +36,17 @@ function extract(text) {
   const s = normalize(text), low = s.toLowerCase(), v = {}, src = {};
   const set = (k, val, why) => { if (v[k] == null && Number.isFinite(val) && val > 0) { v[k] = val; src[k] = why; } };
 
-  /* bars: "4-25mm", "4 pcs 25 mm", "4 – Ø25" */
+  /* bars: "4-25mm", "4 pcs 25 mm", "4 – Ø25"; classified as tension/compression from nearby words */
   const barRe = /(\d{1,2})\s*(?:pcs\.?|nos?\.?|no\.|-|–|—|_|~)\s*(?:[øφ∅]\s*)?(\d{2})\s*(?:mm|ø|φ)?(?:\s*(?:dia|diameter|bars?|ø|φ))?/gi;
+  const groups = [];
   let m;
   while ((m = barRe.exec(s))) {
     const n = +m[1], db = +m[2];
-    if (n < 1 || n > 40 || db < 8 || db > 40 || ![8, 10, 12, 16, 20, 22, 25, 28, 32, 36, 40].includes(db)) continue;
-    const ctx = low.slice(Math.max(0, m.index - 50), m.index + m[0].length + 30);
-    if (/compression|top bars|at the top|a's/.test(ctx) && v.n != null) { set('nc', n, m[0]); set('dbc', db, m[0]); }
-    else { set('n', n, m[0]); set('db', db, m[0]); }
+    if (n < 1 || n > 40 || ![10, 12, 16, 20, 22, 25, 28, 32, 36, 40].includes(db)) continue;
+    const after = low.slice(m.index + m[0].length, m.index + m[0].length + 30), before = low.slice(Math.max(0, m.index - 30), m.index);
+    let role = /compression|top\b/.test(after) ? 'c' : /tension|bottom\b/.test(after) ? 't' : /compression|top bars/.test(before.slice(-18)) ? 'c' : /tension/.test(before.slice(-18)) ? 't' : '';
+    if (!groups.some(g => g.n === n && g.db === db)) groups.push({ n, db, role, A: n * Math.PI / 4 * db * db, tag: m[0] });
+    else { const g = groups.find(g => g.n === n && g.db === db); if (!g.role) g.role = role; }
   }
   /* b x h */
   const bx = /(\d{3,4})\s*(?:mm)?\s*(?:[x×X]|by)\s*(\d{3,4})\s*mm/.exec(s);
@@ -66,12 +68,12 @@ function extract(text) {
       if (/^\s*(ø|φ)?\s*(main\s+|longitudinal\s+|tension\s+|top\s+|bottom\s+)?(dia\.?|diameter|bars?|rebars?|deformed)/.test(after) && x <= 40 && !/^\s*(in\s+)?diam/.test(after) || false) { if (/^\s*(stirrups?|ties?)/.test(after)) set('ds', x, tag); else set('db', x, tag); continue; }
       if (/^\s*(stirrups?|ties?|hoops?)/.test(after) && x <= 16) { set('ds', x, tag); continue; }
       if (/^\s*(in\s+)?(diameter|dia)/.test(after) && x > 150) { set('D', x, tag); continue; }
-      if (last(pre, /flange width|width of (the )?flange|\bbf\b|b\s*f\s*=|\bby\s*=|effective width/)) set('bf', x, tag);
+      if (last(pre, /flange width|width of (the )?flange|effective width/) || /\bb\s*f\s*=\s*$|\bby\s*=\s*$|\bbf\s*=?\s*$/.test(pre)) set('bf', x, tag);
       else if (last(pre, /flange thickness|slab thickness|thickness of (the )?(flange|slab)|\bt\s*=\s*$|\bhf\b/)) set('t', x, tag);
-      else if (last(pre, /web|stem|\bbw\b|b\s*w\s*=|\bb,\s*=/)) set('bw', x, tag);
+      else if (last(pre, /web|stem/) || /\bb\s*w\s*=\s*$|\bb,+\s*=\s*$|\bbw\s*=?\s*$/.test(pre)) set('bw', x, tag);
       else if (last(pre, /eccentric|\be\s*=\s*$/)) set('e', x, tag);
       else if (last(pre, /stirrup|\bties?\b|hoop|lateral/) && x <= 16) set('ds', x, tag);
-      else if (last(pre, /d'\s*=|d '\s*=|compression (steel|bars?|reinforcement)[^.]{0,25}(centroid|from|at)|\bd\s*['’]\s*=/)) set('dp', x, tag);
+      else if (/\bd\s*['’]\s*=\s*$|\bd\s+'\s*=\s*$/.test(pre) || last(pre, /compression (steel|bars?|reinforcement)[^.]{0,25}(centroid|from|at)/)) set('dp', x, tag);
       else if (last(pre, /ffective depth|ective depth|eff\.? depth|\bd\s*=\s*$|depth to (the )?(centroid|tension)/)) set('d', x, tag);
       else if (last(pre, /total depth|overall depth|\bh\s*=\s*$|thick(ness)?|\bdepth of/) || /^\s*(deep|thick|depth)/.test(after)) { if (/slab/.test(low) && !v.h && x <= 300) set('h', x, tag); else set('h', x, tag); }
       else if (last(pre, /cover/)) set('cover', x, tag);
@@ -106,6 +108,23 @@ function extract(text) {
       else if (last(pre, /span|length|\bl\s*=/)) set('L', x, tag);
     }
   }
+  // tension / compression bar groups
+  if (groups.length) {
+    let t = groups.find(g => g.role === 't'), c = groups.find(g => g.role === 'c');
+    const rest = groups.filter(g => g !== t && g !== c).sort((a, b) => b.A - a.A);
+    if (!t && rest.length) t = rest.shift();
+    if (!c && rest.length && groups.length > 1) c = rest.shift();
+    if (t && c && !t.role && !c.role && c.A > t.A) [t, c] = [c, t];
+    if (t) { set('n', t.n, t.tag); set('db', t.db, t.tag); }
+    if (c) { set('nc', c.n, c.tag); set('dbc', c.db, c.tag); }
+  }
+  // a dimension standing alone (figure label such as "300 mm") is taken as b when b is not stated
+  if (v.b == null) {
+    const lone = /(?:^|\n)\s*(\d{3,4})\s*mm\s*(?=\n|$)/g; let q;
+    const raw = String(text || '');
+    while ((q = lone.exec(raw))) { const x = +q[1]; if (x >= 150 && x <= 1200 && x !== v.d && x !== v.h && x !== v.dp) { set('b', x, q[0].trim() + ' (figure)'); break; } }
+  }
+  if (v.d != null && v.dp != null && v.d <= v.dp) delete v.d;
   if (v.Mends && v.Mends.length >= 2) { const a = v.Mends.slice(0, 2).sort((p, q) => p - q); set('M1', a[0], 'end moments'); set('M2', a[1], 'end moments'); }
   delete v.Mends;
   const kk = /\bk\s*=\s*(\d(?:\.\d+)?)/.exec(low); if (kk) set('k', +kk[1], kk[0]);
@@ -136,14 +155,34 @@ function detect(low) {
   return { fam, cap, bal };
 }
 
+const TYP = { fy: [230, 248, 275, 276, 280, 300, 345, 400, 414, 415, 420, 500, 520, 550], fyt: [230, 248, 275, 276, 280, 345, 400, 414, 415, 420] };
+const plausible = (k, x) => TYP[k] ? TYP[k].includes(x) : k === 'fc' ? x >= 17 && x <= 70 : true;
+const WORDS = /\b(the|beam|steel|bars?|mm|mpa|kn|reinforced|reinforcement|compression|tension|determine|column|slab|width|depth|effective|concrete|strength|moment|shear|load|using|nscp|stirrups?|spacing|capacity|area|ratio|span|figure|shown|has|and|with)\b/g;
+const quality = t => (String(t).toLowerCase().match(WORDS) || []).length;
+function merge(texts) {
+  texts = texts.slice().sort((a, b) => quality(b) - quality(a));
+  const parts = texts.map(extract), v = {}, src = {}, flags = {};
+  const keys = new Set(parts.flatMap(p => Object.keys(p.v)));
+  for (const k of keys) {
+    const cands = parts.map(p => p.v[k]).filter(x => x != null);
+    const count = x => cands.filter(y => y === x).length;
+    // majority vote across reading passes; ties go to realistic values, then to the clearer reading
+    const best = cands.slice().sort((a, b) => (count(b) - count(a)) || ((plausible(k, b) ? 1 : 0) - (plausible(k, a) ? 1 : 0)) || (cands.indexOf(a) - cands.indexOf(b)))[0];
+    v[k] = plausible(k, best) || !cands.some(x => plausible(k, x)) ? best : cands.find(x => plausible(k, x));
+    src[k] = (parts.find(p => p.v[k] === v[k]) || parts[0]).src[k];
+  }
+  for (const p of parts) for (const f in p.flags) flags[f] = flags[f] || p.flags[f];
+  return { v, src, flags, low: parts.map(p => p.low).join(' \n ') };
+}
 function analyze(text) {
-  const { v, src, flags, low } = extract(text);
+  const { v, src, flags, low } = Array.isArray(text) ? merge(text.filter(Boolean)) : extract(text);
   let id = detect(low);
   if (typeof id === 'object') {
     const hasSteel = v.As > 0 || (v.n > 0 && v.db > 0);
     const capacity = hasSteel && (id.cap || !(v.Mu > 0));
-    if (id.fam === 'd' && v.nc > 0 && v.dbc > 0) { v.Asp = v.Asp || v.nc * Math.PI / 4 * v.dbc ** 2; }
-    if (id.fam === 'd' && hasSteel && !v.As) v.As = v.n * Math.PI / 4 * v.db ** 2;
+    const r3 = x => Math.round(x * 1000) / 1000;
+    if (id.fam === 'd' && v.nc > 0 && v.dbc > 0) { v.Asp = v.Asp || r3(v.nc * Math.PI / 4 * v.dbc ** 2); }
+    if (id.fam === 'd' && hasSteel && !v.As) v.As = r3(v.n * Math.PI / 4 * v.db ** 2);
     id = (id.fam === 'd' ? 'd-' : id.fam === 't' ? 't-' : 'b-') + (id.bal && !hasSteel && !(v.Mu > 0) && id.fam !== 'd' ? 'bal' : capacity ? 'cap' : 'req');
   }
   const out = {};
@@ -175,6 +214,11 @@ function analyze(text) {
   return { id, values: out, selects: sel, src };
 }
 
-const api = { analyze, normalize, extract, detect };
+function agreement(texts) {   // true when the passes agree on every value they both found and nothing key is missing
+  const parts = texts.map(extract), keys = new Set(parts.flatMap(p => Object.keys(p.v)));
+  for (const k of keys) { const c = parts.map(p => p.v[k]).filter(x => x != null); if (new Set(c).size > 1 || c.some(x => !plausible(k, x))) return false; }
+  return ['fc', 'fy'].every(k => parts.some(p => p.v[k] != null)) || !parts.some(p => /mpa/i.test(p.low));
+}
+const api = { analyze, normalize, extract, detect, quality, agreement };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RCDParse = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -137,15 +137,18 @@ drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
 /* image clean-up for text recognition: grayscale, upscale, adaptive threshold (handles shaded problem boxes) */
-function binarize(src) {
-  const W = Math.max(1600, Math.min(2400, src.width * 2)), H = Math.round(src.height * W / src.width);
+function binarize(src, o) {
+  o = o || {};
+  const W = o.width || Math.max(1600, Math.min(2400, src.width * 2)), H = Math.round(src.height * W / src.width);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  if (o.blur && 'filter' in g) g.filter = `blur(${o.blur}px)`;
+  g.drawImage(src, 0, 0, W, H); g.filter = 'none';
   const img = g.getImageData(0, 0, W, H), d = img.data, n = W * H, gray = new Float32Array(n);
   for (let i = 0, j = 0; i < n; i++, j += 4) gray[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
   const ii = new Float64Array((W + 1) * (H + 1));
   for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += gray[y * W + x]; ii[(y + 1) * (W + 1) + x + 1] = ii[y * (W + 1) + x + 1] + row; } }
-  const r = Math.max(8, Math.round(W / 32)), t = 0.15;
+  const r = Math.max(8, Math.round(W / (o.div || 32))), t = o.t || 0.15;
   for (let y = 0; y < H; y++) {
     const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
     for (let x = 0; x < W; x++) {
@@ -171,14 +174,24 @@ async function getWorker() {
   });
   return ocrWorker;
 }
+let lastTexts = null;   // all reading passes of the current photos (used until the text is edited)
 async function readPhotos() {
-  const w = await getWorker(), parts = [];
-  for (let k = 0; k < images.length; k++) {
-    prog(0, images.length > 1 ? `Reading photo ${k + 1} of ${images.length}…` : 'Reading text…');
-    const { data } = await w.recognize(binarize(images[k].src));
-    parts.push(data.text);
+  const w = await getWorker();
+  const opts = [{}, { width: 1400, div: 10, t: 0.08, blur: 1.0 }, { width: 1800, div: 16, t: 0.12, blur: 1.4 }];
+  const passes = [];
+  const clean = t => t.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  for (let p = 0; p < opts.length; p++) {
+    if (p === 2 && RCDParse.agreement(passes)) break;          // third pass only when the first two disagree or leave gaps
+    const texts = [];
+    for (let k = 0; k < images.length; k++) {
+      prog(p / opts.length, `Reading${images.length > 1 ? ` photo ${k + 1}/${images.length}` : ''} · pass ${p + 1}…`);
+      const { data } = await w.recognize(binarize(images[k].src, opts[p]));
+      texts.push(data.text);
+    }
+    passes.push(clean(texts));
   }
-  return parts.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  lastTexts = passes.filter(Boolean).sort((x, y) => RCDParse.quality(y) - RCDParse.quality(x));
+  return lastTexts[0] || '';
 }
 
 /* detection */
@@ -200,28 +213,28 @@ function plan(id, values, selects) {
 function showDetect() {
   const text = $('notes').value.trim();
   if (!text) { $('det').hidden = true; detected = null; return; }
-  const r = RCDParse.analyze(text);
+  const r = RCDParse.analyze(lastTexts && lastTexts[0] === text ? lastTexts : text);
   detected = { id: r.id, values: r.values, selects: r.selects, extra: (detected && detected.extra) || {} };
   detPick.value = r.id;
   drawDetVals();
   $('det').hidden = false;
 }
+const r3 = x => { const n = +x; return Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : String(x); };
 function drawDetVals() {
   if (!detected) return;
   detected.extra = detected.extra || {};
   const rows = plan(detPick.value, Object.assign({}, detected.values, detected.extra), detected.selects);
-  $('detVals').innerHTML = rows.filter(r => r.st !== 'sel' && r.st !== 'blank').map(r => {
-    if (r.st === 'miss') return `<label class="mv">${esc(LBL(r.f.k))} =<input id="m_${esc(r.f.k)}" data-k="${esc(r.f.k)}" type="number" inputmode="decimal" step="any" placeholder="?" aria-label="${esc(r.f.label)}">${r.f.unit ? `<small>${esc(r.f.unit)}</small>` : ''}</label>`;
-    const cls = r.st === 'as' ? 'as' : '', ex = detected.extra[r.f.k] != null;
-    const v = r.f.type === 'sel' ? (r.f.opts.find(o => String(o[0]) === String(r.val)) || [0, r.val])[1] : r.val;
-    return `<span class="${cls}${ex ? ' typed' : ''}" title="${r.st === 'as' ? 'assumed default' : 'read from the text'}">${esc(LBL(r.f.k))} = ${esc(v)}${r.f.unit ? ' ' + esc(r.f.unit) : ''}</span>`;
+  $('detVals').innerHTML = rows.filter(r => r.f.type === 'num' && r.st !== 'blank').map(r => {
+    const cls = r.st === 'miss' ? 'mv miss' : r.st === 'as' ? 'mv as' : 'mv';
+    const tip = r.st === 'miss' ? 'not found — enter it' : r.st === 'as' ? 'assumed default' : 'read from the text — tap to correct';
+    return `<label class="${cls}" title="${tip}">${esc(LBL(r.f.k))} =<input id="m_${esc(r.f.k)}" data-k="${esc(r.f.k)}" type="number" inputmode="decimal" step="any" placeholder="?" value="${r.val === '' ? '' : esc(r3(r.val))}" aria-label="${esc(r.f.label)}">${r.f.unit ? `<small>${esc(r.f.unit)}</small>` : ''}</label>`;
   }).join('');
 }
-$('detVals').addEventListener('input', e => { const k = e.target.dataset.k; if (k) { const x = parseFloat(e.target.value); if (x > 0) detected.extra[k] = x; else delete detected.extra[k]; } });
+$('detVals').addEventListener('input', e => { const k = e.target.dataset.k; if (k) { const x = parseFloat(e.target.value); if (x > 0) detected.extra[k] = x; else delete detected.extra[k]; e.target.closest('label').classList.remove('miss'); } });
 $('detVals').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.k) { e.preventDefault(); $('v-photo').requestSubmit(); } });
 detPick.addEventListener('change', drawDetVals);
 let detT = 0;
-$('notes').addEventListener('input', () => { clearTimeout(detT); detT = setTimeout(showDetect, 300); });
+$('notes').addEventListener('input', () => { lastTexts = null; clearTimeout(detT); detT = setTimeout(showDetect, 300); });
 
 function openInCalculator(id, values, selects) {
   pick.value = id; store.set('rcd.solver', id);
@@ -249,13 +262,13 @@ $('fields').addEventListener('input', e => e.target.classList.remove('miss', 'au
 function solveHere() {
   const id = detPick.value, s = SOLVERS.find(x => x.id === id);
   // carry over values typed into the inline boxes (even before the input event fired)
-  for (const el of document.querySelectorAll('#detVals input[data-k]')) { const x = parseFloat(el.value); if (x > 0) detected.extra[el.dataset.k] = x; }
+  for (const el of document.querySelectorAll('#detVals input[data-k]')) { const x = parseFloat(el.value); if (x > 0) detected.extra[el.dataset.k] = x; else delete detected.extra[el.dataset.k]; }
   const rows = plan(id, Object.assign({}, detected.values, detected.extra), detected.selects);
   const miss = rows.filter(r => r.st === 'miss');
   if (miss.length) {
     drawDetVals();
     $('photoMsg').textContent = `Not found in the text: ${miss.map(r => LBL(r.f.k)).join(', ')}. Enter ${miss.length > 1 ? 'them' : 'it'} above and tap Solve.`;
-    const first = document.querySelector('#detVals input[data-k]'); if (first) { first.focus(); first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    const first = document.querySelector('#detVals .miss input'); if (first) { first.focus(); first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     setStatus('Needs input');
     return false;
   }

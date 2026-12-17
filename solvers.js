@@ -10,6 +10,7 @@ const ES = 200000;
 const f3 = x => fmtFix(x, 3);
 const f2 = x => fmtFix(x, 2);
 const f5 = x => fmtFix(x, 5);
+const f6 = x => fmtFix(x, 6);
 function fmtFix(x, n) { if (!Number.isFinite(x)) return String(x); const v = Math.round(x * 10 ** n) / 10 ** n; return (Object.is(v, -0) ? 0 : v).toFixed(n); }
 const g = x => { if (!Number.isFinite(x)) return String(x); const a = Math.abs(x); if (a !== 0 && (a < 0.001)) return x.toPrecision(4); return String(+x.toFixed(a >= 1000 ? 2 : 3)); };
 
@@ -395,35 +396,49 @@ function doublyRequired(v) {
 function doublyCapacity(v) {
   need(v, ['b', 'd', 'dp', 'fc', 'fy', 'As', 'Asp']);
   const { b, d, dp, fc, fy, As, Asp } = v;
-  const B1 = beta1(fc);
+  const B1 = beta1(fc), ey = fy / ES;
   const D = new Doc('Design moment capacity of a doubly reinforced beam', 3, '3.3.2');
-  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm, $d' = ${g(dp)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, S`$A_s = ${g(As)}$ mm², $A'_s = ${g(Asp)}$ mm²`]);
-  D.req([S`Design moment capacity $\phi M_n$`]);
-  D.step('Assume all steel yields');
+  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm, $d' = ${g(dp)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa, $E_s = 200{,}000$ MPa`, S`$A_s = ${f3(As)}$ mm², $A'_s = ${f3(Asp)}$ mm²`]);
+  D.req(['Depth of neutral axis c', "Strain in compression steel ε's (does it yield?)", 'Net tensile strain εt', 'Design moment capacity φMn']);
+  D.step('Assume all steel yields: solve for a and c');
   let a = (As - Asp) * fy / (0.85 * fc * b), c = a / B1;
-  D.eq(S`0.85f'_c a b = (A_s - A'_s)f_y \;\Rightarrow\; a = \frac{(${g(As)} - ${g(Asp)})(${g(fy)})}{0.85(${g(fc)})(${g(b)})} = ${f3(a)}\ \text{mm},\quad c = ${f3(c)}\ \text{mm}`);
-  let fs = 600 * (d - c) / c, fsp = 600 * (c - dp) / c;
-  D.eq(S`f_s = 600\,\frac{d - c}{c} = ${f3(fs)}\ \text{MPa},\qquad f'_s = 600\,\frac{c - d'}{c} = ${f3(fsp)}\ \text{MPa}`);
-  if (a > 0 && fs >= fy && fsp >= fy) {
-    D.ok('Both steels yield → assumption OK.');
-    fs = Math.min(fs, 1e9); fsp = fy;
+  D.eq(S`0.85f'_c a b = (A_s - A'_s)f_y`);
+  D.eq(S`a = \frac{(${f3(As)} - ${f3(Asp)})(${g(fy)})}{0.85(${g(fc)})(${g(b)})} = ${f3(a)}\ \text{mm}`);
+  D.eq(S`c = \frac{a}{\beta_1} = \frac{${f3(a)}}{${f3(B1)}} = ${f3(c)}\ \text{mm}`);
+  D.step('Check the strains');
+  let esp = 0.003 * (c - dp) / c, et = 0.003 * (d - c) / c;
+  D.eq(S`\varepsilon_y = \frac{f_y}{E_s} = \frac{${g(fy)}}{200000} = ${f6(ey)}`);
+  D.eq(S`\varepsilon'_s = 0.003\,\frac{c - d'}{c} = 0.003\,\frac{${f3(c)} - ${g(dp)}}{${f3(c)}} = ${f6(esp)}`);
+  D.eq(S`\varepsilon_t = 0.003\,\frac{d - c}{c} = 0.003\,\frac{${g(d)} - ${f3(c)}}{${f3(c)}} = ${f6(et)}`);
+  let fsp, fs;
+  if (a > 0 && esp >= ey && et >= ey) {
+    D.ok(S`$\varepsilon'_s \ge \varepsilon_y$ and $\varepsilon_t \ge \varepsilon_y$ → both steels yield; assumption OK.`);
+    fsp = fy; fs = 600 * (d - c) / c;
   } else {
-    const tY = fs >= fy, cY = fsp >= fy;
-    D.ok(!cY && tY ? 'Compression steel does not yield.' : !tY ? 'Tension steel does not yield (compression-controlled).' : 'Assumption not satisfied.');
+    D.ok(esp < ey && et >= ey ? S`$\varepsilon'_s < \varepsilon_y$ → compression steel does not yield; revise.` : S`$\varepsilon_t < \varepsilon_y$ → tension steel does not yield; revise.`);
     D.step('Solve for c from equilibrium');
-    D.eq(S`A_s f_s = 0.85f'_c\beta_1 c\,b + A'_s f'_s,\qquad f_s = 600\,\frac{d - c}{c} \le f_y,\quad f'_s = 600\,\frac{c - d'}{c} \le f_y`);
+    D.eq(S`A_s f_s = 0.85f'_c\beta_1 c\,b + A'_s f'_s`);
+    D.eq(S`f_s = 600\,\frac{d - c}{c} \le f_y,\qquad f'_s = 600\,\frac{c - d'}{c} \le f_y`);
     const F = cc => As * Math.min(fy, 600 * (d - cc) / cc) - 0.85 * fc * B1 * cc * b - Asp * Math.max(-fy, Math.min(fy, 600 * (cc - dp) / cc));
     c = rootIn(F, 1, d); a = B1 * c; fs = 600 * (d - c) / c; fsp = Math.max(-fy, Math.min(fy, 600 * (c - dp) / c));
-    D.eq(S`c = ${f3(c)}\ \text{mm},\quad a = ${f3(a)}\ \text{mm},\quad f_s = ${f3(fs)}\ \text{MPa},\quad f'_s = ${f3(fsp)}\ \text{MPa}`);
+    esp = 0.003 * (c - dp) / c; et = 0.003 * (d - c) / c;
+    D.eq(S`c = ${f3(c)}\ \text{mm},\qquad a = \beta_1 c = ${f3(a)}\ \text{mm}`);
+    D.eq(S`f'_s = ${f3(fsp)}\ \text{MPa},\quad \varepsilon'_s = ${f6(esp)},\quad \varepsilon_t = ${f6(et)}`);
   }
   const phi = phiOf(fs, fy);
-  D.step('Solve for φ and φMn');
-  D.p(fs >= 1000 ? S`$f_s \ge 1000$ MPa → tension-controlled, $\phi = 0.90$.` : fs <= fy ? S`$f_s \le f_y$ → compression-controlled, $\phi = 0.65$.` : S`Transition: $\phi = 0.65 + 0.25\,\dfrac{${f3(fs)} - ${g(fy)}}{1000 - ${g(fy)}} = ${f3(phi)}$.`);
-  const Mn = (0.85 * fc * a * b * (d - a / 2) + Asp * fsp * (d - dp)) / 1e6;
-  D.eq(S`M_n = 0.85f'_c ab\left(d - \tfrac{a}{2}\right) + A'_s f'_s(d - d') = ${f3(Mn)}\ \text{kN·m}`);
+  D.step('Strength reduction factor');
+  D.p(et >= 0.005 ? S`$\varepsilon_t = ${f6(et)} \ge 0.005$ → tension-controlled, $\phi = 0.90$.` : et <= ey ? S`$\varepsilon_t \le \varepsilon_y$ → compression-controlled, $\phi = 0.65$.` : S`Transition: $\phi = 0.65 + 0.25\,\dfrac{\varepsilon_t - \varepsilon_y}{0.005 - \varepsilon_y} = ${f3(phi)}$.`);
+  D.step('Design moment capacity');
+  const M1 = 0.85 * fc * a * b * (d - a / 2) / 1e6, M2 = Asp * fsp * (d - dp) / 1e6, Mn = M1 + M2;
+  D.eq(S`M_{n1} = 0.85f'_c ab\left(d - \tfrac{a}{2}\right) = ${f3(M1)}\ \text{kN·m}`);
+  D.eq(S`M_{n2} = A'_s f'_s(d - d') = ${f3(Asp)}(${f3(fsp)})(${g(d - dp)}) = ${f3(M2)}\ \text{kN·m}`);
+  D.eq(S`M_n = ${f3(M1)} + ${f3(M2)} = ${f3(Mn)}\ \text{kN·m}`);
   D.eq(S`\phi M_n = ${f3(phi)}(${f3(Mn)}) = ${f3(phi * Mn)}\ \text{kN·m}`);
-  D.a('(a)', S`$\phi M_n = ${f3(phi * Mn)}$ kN·m`);
-  D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.3.2');
+  D.a('(a)', S`$c = ${f3(c)}$ mm`);
+  D.a('(b)', S`$\varepsilon'_s = ${f6(esp)}$ — ${esp >= ey ? 'compression steel yields' : 'compression steel does not yield'} ($\varepsilon_y = ${f6(ey)}$)`);
+  D.a('(c)', S`$\varepsilon_t = ${f6(et)}$`);
+  D.a('(d)', S`$\phi M_n = ${f3(phi * Mn)}$ kN·m ($\phi = ${f3(phi)}$)`);
+  D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.3.2 (εt taken at d, the centroid of the tension steel)');
   D.ref('NSCP 2015 Table 421.2.2 (φ)');
   return D.md();
 }
