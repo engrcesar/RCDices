@@ -12,7 +12,7 @@ function normalize(raw) {
     .replace(/(\d)\s*[oO](?=\s*(mm|MPa|kN|m\b))/g, '$10') // 30O mm -> 300 mm
     .replace(/\bmm\s*(\?|2|²|\^2|sq)(?![0-9.])/gi, 'mm2 ')
     .replace(/\bsq\.?\s*mm\b/gi, 'mm2 ')
-    .replace(/kN\s*[-·.•*]?\s*m\b(?!m)/gi, 'kNm ')
+    .replace(/kN\s*[-·.•*'’`´,:]?\s*m\b(?!m)/gi, 'kNm ')
     .replace(/kN\s*\/\s*m\b(?!m)/gi, 'kN/m ')
     .replace(/\bkn\b/gi, 'kN').replace(/(\d)\s*(mpa|mp[aqo0e]|mpq|nmpa|rnpa|mfa|mpa\.)(?![a-z])/gi, '$1 MPa').replace(/\bmpa\b/gi, 'MPa').replace(/\bkpa\b/gi, 'kPa')
     .replace(/\s+/g, ' ');
@@ -68,7 +68,7 @@ function extract(text) {
       if (/^\s*(ø|φ)?\s*(main\s+|longitudinal\s+|tension\s+|top\s+|bottom\s+)?(dia\.?|diameter|bars?|rebars?|deformed)/.test(after) && x <= 40 && !/^\s*(in\s+)?diam/.test(after) || false) { if (/^\s*(stirrups?|ties?)/.test(after)) set('ds', x, tag); else set('db', x, tag); continue; }
       if (/^\s*(stirrups?|ties?|hoops?)/.test(after) && x <= 16) { set('ds', x, tag); continue; }
       if (/^\s*(in\s+)?(diameter|dia)/.test(after) && x > 150) { set('D', x, tag); continue; }
-      if (last(pre, /flange width|width of (the )?flange|effective width/) || /\bb\s*f\s*=\s*$|\bby\s*=\s*$|\bbf\s*=?\s*$/.test(pre)) set('bf', x, tag);
+      if (!/web|stem/.test(pre.slice(-30)) && (last(pre, /flange width|width of (the )?flange|effective width/) || /\bb\s*f\s*=\s*$|\bby\s*=\s*$|\bbf\s*=?\s*$/.test(pre))) set('bf', x, tag);
       else if (last(pre, /flange thickness|slab thickness|thickness of (the )?(flange|slab)|\bt\s*=\s*$|\bhf\b|\bh\s*f\s*=\s*$|slab is\s*(h\s*f?\s*=)?\s*$/) || (/^\s*thick/.test(after) && /slab/.test(pre.slice(-25)))) set('t', x, tag);
       else if (last(pre, /web|stem/) || /\bb\s*w\s*=\s*$|\bb,+\s*=\s*$|\bbw\s*=?\s*$/.test(pre)) set('bw', x, tag);
       else if (last(pre, /eccentric|\be\s*=\s*$/)) set('e', x, tag);
@@ -85,6 +85,8 @@ function extract(text) {
       else if (/^\s*(diameter|dia)/.test(after) && x > 200) set('D', x, tag);
     } else if (u === 'kNm') {
       if (last(pre, /tors|twist|\btu\b/)) set('Tu', x, tag);
+      else if (/dead[^0-9]{0,45}$/.test(pre) && !/live[^0-9]{0,45}$/.test(pre.slice(-30))) set('MDL', x, tag);
+      else if (/live[^0-9]{0,45}$/.test(pre)) set('MLL', x, tag);
       else if (/dead[^0-9]{0,28}moment[^0-9]{0,14}$|\bm\s*_?\s*dl\s*=?\s*$|\bmd\s*=?\s*$|moment due to dead[^0-9]{0,10}$/.test(pre)) set('MDL', x, tag);
       else if (/live[^0-9]{0,28}moment[^0-9]{0,14}$|\bm\s*_?\s*ll\s*=?\s*$|\bml\s*=?\s*$|moment due to live[^0-9]{0,10}$/.test(pre)) set('MLL', x, tag);
       else if (last(pre, /m1|smaller/)) set('M1', x, tag);
@@ -108,12 +110,10 @@ function extract(text) {
       else if (last(pre, /factored|\bwu\b|ultimate/)) set('wu', x, tag);
       else if (last(pre, /dead|\bdl\b/)) set('DL', x, tag);
     } else if (u === 'm') {
-      if (last(pre, /unsupported|height|effective length/)) set('Lu', x * 1000, tag);
-      else if (last(pre, /spaced|spacing|center[- ]to[- ]center|\bs\s*=\s*$/)) set('S', x, tag);
-      else if (last(pre, /clear span|\bln\b|l\s*n\s*=/)) set('ln', x, tag);
-      else if (last(pre, /long|l2|l\s*2/)) set('l2', x, tag);
-      else if (last(pre, /short|l1|l\s*1/)) set('l1', x, tag);
-      else if (last(pre, /span|length|\bl\s*=/)) set('L', x, tag);
+      const lab = [['Lu', /unsupported|height|effective length/g], ['swc', /clear distance between|between (adjacent )?webs|\bs\s*w\s*=|\bsw\b/g], ['S', /spaced|spacing|center[- ]to[- ]center|on centers?|\bs\s*=/g], ['ln', /clear span|\bln\b|l\s*n\s*=|\{,|ℓ\s*n/g], ['l2', /long|\bl2\b|l\s*2\s*=/g], ['l1', /short|\bl1\b|l\s*1\s*=/g], ['L', /span|length|\bl\s*=/g]];
+      const t = pre.slice(-40); let best = null, at = -1;
+      for (const [k, re] of lab) { let mm; re.lastIndex = 0; while ((mm = re.exec(t))) { if (mm.index + mm[0].length > at) { at = mm.index + mm[0].length; best = k; } } }
+      if (best === 'Lu') set('Lu', x * 1000, tag); else if (best) set(best, x, tag);
     }
   }
   // tension / compression bar groups
@@ -207,7 +207,7 @@ function analyze(text) {
     case 'b-cap': copy('b', 'd', 'fc', 'fy', 'As', 'n', 'db'); break;
     case 'b-bal': copy('b', 'd', 'fc', 'fy'); break;
     case 't-bal': copy('bf', 'bw', 't', 'd', 'fc', 'fy'); if (!out.bw) put('bw', v.b); break;
-    case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db', 'wD', 'wL', 'S'); put('DLk', v.DL || v.SDL); put('LLk', v.LL); put('L', v.L || v.ln); if (!out.bw) put('bw', v.b); break;
+    case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'db', 'wD', 'wL', 'S', 'swc', 'ln', 'L'); put('DLk', v.DL || v.SDL); put('LLk', v.LL); if (!out.bw) put('bw', v.b); break;
     case 't-cap': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'As', 'n', 'db', 'S'); put('L', v.L || v.ln); put('DLk', v.DL); if (!out.bw) put('bw', v.b); break;
     case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'wD', 'wL'); put('L', v.L || v.ln); break;
     case 'd-cap': copy('b', 'd', 'dp', 'fc', 'fy', 'As', 'Asp'); break;

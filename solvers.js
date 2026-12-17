@@ -126,13 +126,14 @@ function beamRequiredAs(v) {
   muStep(D, mu);
   D.step('Solve for ρmax and φMn,max');
   const mx = rectMax(D, b, d, fc, fy);
-  if (mx.M < Mu) {
+  const tc0 = rectTC(null, b, d, fc);
+  if (mx.M < Mu && tc0.M < Mu) {
     D.ok(S`$\phi M_{n,max} = ${f3(mx.M)} < M_u = ${f3(Mu)}$ kN·m → compression reinforcement is necessary. Use the doubly reinforced beam solver (Chapter 3, Sec. 3.3.1).`);
     D.a('(a)', S`$M_u = ${f3(Mu)}$ kN·m exceeds $\phi M_{n,max} = ${f3(mx.M)}$ kN·m — singly reinforced is not enough; design as doubly reinforced`);
     D.ref('Castro, Simplified RCD 2nd ed., Sec. 2.3.1.2 and 2.3.3, Step V');
     return D.md();
   }
-  D.ok(S`$\phi M_{n,max} = ${f3(mx.M)} \ge M_u = ${g(Mu)}$ kN·m → design as singly reinforced.`);
+  D.ok(mx.M >= Mu ? S`$\phi M_{n,max} = ${f3(mx.M)} \ge M_u = ${f3(Mu)}$ kN·m → design as singly reinforced.` : S`$\phi M_{n,max} < M_u$, but the tension-controlled capacity is larger (next step) → singly reinforced.`);
   D.step('Determine if the section is tension-controlled or transition');
   const tc = rectTC(D, b, d, fc);
   let As, rho;
@@ -258,9 +259,9 @@ function tbeamRequiredAs(v) {
   let { bf, bw, t, d, fc, fy, db } = v;
   const B1 = beta1(fc);
   const D = new Doc('Required tension steel of a T-beam', 3, '3.2.1');
-  D.given([(bf > bw ? S`$b_f = ${g(bf)}$ mm, ` : S`Spacing $S = ${g(v.S)}$ m (${v.pos === 'end' ? 'end' : 'interior'} beam), `) + S`$b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, muGiven(mu)]);
+  D.given([(bf > bw ? S`$b_f = ${g(bf)}$ mm, ` : (v.swc > 0 ? S`Clear web distance $s_w = ${g(v.swc)}$ m` : S`Spacing $S = ${g(v.S)}$ m`) + (v.ln > 0 && !(v.L > 0) ? S`, clear span $l_n = ${g(v.ln)}$ m` : '') + ` (${v.pos === 'end' ? 'end' : 'interior'} beam), `) + S`$b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, muGiven(mu)]);
   D.req([S`Required tension steel area $A_s$`]);
-  if (!(bf > bw)) { if (v.L > 0 && v.S > 0) bf = flangeWidth(D, v); else bad('Enter bf, or the span L and beam spacing S to compute it.'); }
+  if (!(bf > bw)) bf = flangeWidth(D, v);
   muStep(D, mu);
   D.step('Solve for φMn,max');
   const cm = 3 / 7 * d, mx = tMn(cm, bf, bw, t, d, fc, B1), phm = 0.65 + 0.25 * (800 - fy) / (1000 - fy), Mmax = phm * mx.Mn / 1e6;
@@ -272,8 +273,12 @@ function tbeamRequiredAs(v) {
     D.eq(S`M_{n,max} = C_1\left(d - \tfrac{t}{2}\right) + C_2\left(d - t - \tfrac{z}{2}\right) = ${f3(mx.Mn / 1e6)}\ \text{kN·m}`);
   }
   D.eq(S`\phi = 0.65 + 0.25\,\frac{800 - f_y}{1000 - f_y} = ${f3(phm)},\qquad \phi M_{n,max} = ${f3(Mmax)}\ \text{kN·m}`);
-  if (Mmax < Mu) { D.ok(S`$\phi M_{n,max} < M_u$ → compression steel is required (doubly reinforced T-beam). This solver covers singly reinforced T-beams only.`); D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.2.1'); return D.md(); }
-  D.ok(S`$\phi M_{n,max} = ${f3(Mmax)} \ge M_u$ → singly reinforced.`);
+  if (Mmax < Mu) {
+    const ct = 3 / 8 * d, st = tMn(ct, bf, bw, t, d, fc, B1), Mt = 0.9 * st.Mn / 1e6;
+    D.eq(S`\text{Tension-controlled limit } (\varepsilon_t = 0.005):\ c = \tfrac{3}{8}d = ${f3(ct)}\ \text{mm},\quad \phi M_{nt} = 0.90(${f3(st.Mn / 1e6)}) = ${f3(Mt)}\ \text{kN·m}`);
+    if (Mt < Mu) { D.ok(S`$\phi M_{n} < M_u$ at both limits → compression steel is required (doubly reinforced T-beam).`); D.a('(a)', S`$M_u = ${f3(Mu)}$ kN·m exceeds the singly reinforced capacity — compression steel is required`); D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.2.1'); return D.md(); }
+    D.ok(S`$\phi M_{nt} = ${f3(Mt)} \ge M_u = ${f3(Mu)}$ kN·m → singly reinforced, tension-controlled.`);
+  } else D.ok(S`$\phi M_{n,max} = ${f3(Mmax)} \ge M_u$ → singly reinforced.`);
   D.step('Check moment capacity of the flange (assume a = t)');
   const cf = t / B1, fsf = 600 * (d - cf) / cf, phf = phiOf(fsf, fy), Mf = phf * 0.85 * fc * bf * t * (d - t / 2) / 1e6;
   D.eq(S`c = \frac{t}{\beta_1} = ${f3(cf)}\ \text{mm},\quad f_s = 600\,\frac{d - c}{c} = ${f3(fsf)}\ \text{MPa} \Rightarrow \phi = ${f3(phf)}`);
@@ -305,24 +310,45 @@ function tbeamRequiredAs(v) {
   D.eq(S`A_{s,min} = \max\left(\frac{0.25\sqrt{f'_c}}{f_y}b_w d,\ \frac{1.4}{f_y}b_w d\right) = \max(${f3(m1)},\ ${f3(m2)}) = ${f3(Amin)}\ \text{mm}^2`);
   const Af = Math.max(As, Amin);
   D.ok(As >= Amin ? S`$A_s > A_{s,min}$ → OK.` : S`$A_s < A_{s,min}$ → use $A_{s,min}$.`);
-  D.a('(a)', S`$A_s = ${f3(Af)}\ \text{mm}^2$`);
-  if (db) { const N = Math.ceil(Af / Ab(db) - 1e-9); D.a('(b)', S`Use ${N} – ${g(db)} mm bars`); }
+  // a if the beam acted as a rectangle of width bf (phi = 0.90): classifies the T-beam
+  const Mn9 = Mu / 0.9, kr = 0.85 * fc * bf, disc = d * d - 2 * Mn9 * 1e6 / kr, ar = disc >= 0 ? d - Math.sqrt(disc) : NaN;
+  D.step('Classify: stress block as a rectangular beam of width bf');
+  D.eq(S`\frac{M_u}{\phi} = 0.85f'_c a b_f\left(d - \tfrac{a}{2}\right) \Rightarrow a = ${f3(ar)}\ \text{mm}\ ${ar > t ? '>' : '\le'}\ h_f = ${g(t)}\ \text{mm}`);
+  D.ok(ar > t ? 'Stress block extends into the web → true T-beam.' : 'Stress block is within the flange → rectangular beam of width bf.');
+  D.a('(a)', S`$b_f = ${f3(bf)}$ mm`);
+  D.a('(b)', S`$a = ${f3(ar)}$ mm (as rectangular, $b = b_f$) → ${ar > t ? 'true T-beam' : 'acts as a rectangular beam'}`);
+  if (!sec.rect) {
+    D.step('Breakdown by flange and web couples');
+    const Cf = 0.85 * fc * (bf - bw) * t, Asf = Cf / fy, Mnf = Cf * (d - t / 2) / 1e6, Mn = Mu / phi, Mnw = Mn - Mnf;
+    const kw = 0.85 * fc * bw, aw = d - Math.sqrt(Math.max(0, d * d - 2 * Mnw * 1e6 / kw)), Asw = kw * aw / fy, rw = Asw / (bw * d);
+    D.eq(S`C_f = 0.85f'_c(b_f - b_w)h_f = 0.85(${g(fc)})(${f3(bf)} - ${g(bw)})(${g(t)}) = ${f3(Cf / 1000)}\ \text{kN}`);
+    D.eq(S`A_{sf} = \frac{C_f}{f_y} = ${f3(Asf)}\ \text{mm}^2,\qquad M_{nf} = C_f\left(d - \tfrac{h_f}{2}\right) = ${f3(Mnf)}\ \text{kN·m}`);
+    D.eq(S`M_{nw} = \frac{M_u}{\phi} - M_{nf} = ${f3(Mn)} - ${f3(Mnf)} = ${f3(Mnw)}\ \text{kN·m}`);
+    D.eq(S`M_{nw} = 0.85f'_c b_w a\left(d - \tfrac{a}{2}\right) \Rightarrow a = ${f3(aw)}\ \text{mm}`);
+    D.eq(S`A_{sw} = \frac{0.85f'_c b_w a}{f_y} = ${f3(Asw)}\ \text{mm}^2,\qquad \rho_w = \frac{A_{sw}}{b_w d} = ${f5(rw)}`);
+    D.eq(S`A_s = A_{sf} + A_{sw} = ${f3(Asf)} + ${f3(Asw)} = ${f3(Asf + Asw)}\ \text{mm}^2`);
+    D.a('(c)', S`$A_{sf} = ${f3(Asf)}\ \text{mm}^2$`);
+    D.a('(d)', S`$\rho_w = ${f5(rw)}$`);
+  }
+  D.a(sec.rect ? '(c)' : '(e)', S`$A_s = ${f3(Af)}\ \text{mm}^2$`);
+  if (db) { const N = Math.ceil(Af / Ab(db) - 1e-9); D.a('(f)', S`Use ${N} – ${g(db)} mm bars`); }
   D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.2 (T-beam cases) and Sec. 3.2.1 (steps)');
   D.ref('NSCP 2015 Sec. 406.3.2.1 (flange width), 409.6.1.2 (As,min), Table 421.2.2 (φ)');
   return D.md();
 }
 
 function flangeWidth(D, v) {
-  const { bw, t } = v, L = v.L > 0 ? v.L * 1000 : 0, Sp = v.S > 0 ? v.S * 1000 : 0, end = v.pos === 'end';
-  if (!(L > 0 && Sp > 0)) bad('Enter bf, or the span L and beam spacing S to compute it.');
-  const sw = Sp - bw;
-  const c = end ? [L / 12 + bw, bw + 6 * t, bw + sw / 2] : [L / 4, bw + 16 * t, bw + sw];
+  const { bw, t } = v, end = v.pos === 'end';
+  const L = (v.L > 0 ? v.L : v.ln > 0 ? v.ln : 0) * 1000, Lsym = v.L > 0 ? 'L' : 'l_n';
+  const sw = v.swc > 0 ? v.swc * 1000 : v.S > 0 ? v.S * 1000 - bw : 0;
+  if (!(L > 0 && sw > 0)) bad('Enter bf, or the span (L or ln) and the beam spacing S or clear web distance sw.');
+  const c = end ? [bw + L / 12, bw + 6 * t, bw + sw / 2] : [L / 4, bw + 16 * t, bw + sw];
   const bf = Math.min(...c);
   D.step('Effective flange width (NSCP 406.3.2.1)');
-  if (end) D.eq(S`b_f = \min\left(b_w + \tfrac{L}{12},\ b_w + 6t,\ b_w + \tfrac{s_w}{2}\right) = \min(${f3(c[0])},\ ${f3(c[1])},\ ${f3(c[2])}) = ${f3(bf)}\ \text{mm}`);
+  if (end) D.eq(S`b_f = \min\left(b_w + \tfrac{${Lsym}}{12},\ b_w + 6h_f,\ b_w + \tfrac{s_w}{2}\right) = \min(${f3(c[0])},\ ${f3(c[1])},\ ${f3(c[2])}) = ${f3(bf)}\ \text{mm}`);
   else {
-    D.eq(S`\tfrac{L}{4} = \tfrac{${g(L)}}{4} = ${f3(c[0])},\quad b_w + 16t = ${g(bw)} + 16(${g(t)}) = ${f3(c[1])}`);
-    D.eq(S`b_w + s_w = ${g(bw)} + (${g(Sp)} - ${g(bw)}) = ${f3(c[2])}\ \Rightarrow\ b_f = ${f3(bf)}\ \text{mm}`);
+    D.eq(S`\tfrac{${Lsym}}{4} = \tfrac{${g(L)}}{4} = ${f3(c[0])},\qquad b_w + 16h_f = ${g(bw)} + 16(${g(t)}) = ${f3(c[1])}`);
+    D.eq(S`b_w + s_w = ${g(bw)} + ${g(sw)} = ${f3(c[2])}\ \Rightarrow\ b_f = ${f3(bf)}\ \text{mm}`);
   }
   return bf;
 }
@@ -336,7 +362,7 @@ function tbeamCapacity(v) {
     S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, (n > 0 && db > 0 && !(v.As > 0)) ? S`$A_s = ${g(n)}\cdot\tfrac{\pi}{4}(${g(db)})^2 = ${f3(As)}$ mm²` : S`$A_s = ${f3(As)}$ mm²`]
     .concat(v.DLk > 0 ? [S`Total dead load $= ${g(v.DLk)}$ kPa over the tributary width`] : []));
   D.req(['Effective flange width bf, depth of stress block a, net tensile strain εt, design strength φMn'].concat(v.DLk > 0 ? ['Maximum service live load'] : []));
-  if (!(bf > bw) && v.L > 0 && v.S > 0) bf = 0;
+  if (!(bf > bw) && (v.L > 0 || v.ln > 0) && (v.S > 0 || v.swc > 0)) bf = 0;
   if (!(bf > 0)) bf = flangeWidth(D, v);
   if (bf < bw) bad('Flange width bf must be at least bw.');
   D.step('Locate the neutral axis (assume tension steel yields)');
@@ -949,7 +975,7 @@ const SOLVERS = [
   { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 350, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
   { id: 'b-cap', ch: 2, title: 'Rectangular beam: φMn for given As', fn: beamCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 4, { opt: true }), num('db', 'Bar diameter', 'mm', 25, { opt: true })] },
   { id: 'b-bal', ch: 2, title: 'Rectangular beam: balanced and maximum steel', fn: beamBalanced, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy] },
-  { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (0 = compute from L and S)', 'mm', 900, { opt: true }), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or loads below)', 'kN·m', 500, { opt: true }), num('S', 'Beam spacing S (c/c)', 'm', 0, { opt: true }), opt('pos', 'Beam position', [['int', 'Interior'], ['end', 'End (L-beam)']], 'int'), num('DLk', 'Floor dead load (with S)', 'kPa', 0, { opt: true }), num('LLk', 'Floor live load (with S)', 'kPa', 0, { opt: true }), num('sw', 'Beam weight not in DL (optional)', 'kN/m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
+  { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (0 = compute from L and S)', 'mm', 900, { opt: true }), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or loads below)', 'kN·m', 500, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('S', 'Beam spacing S (c/c)', 'm', 0, { opt: true }), num('swc', 'Clear web distance sw (instead of S)', 'm', 0, { opt: true }), num('ln', 'Clear span ln (if L not given)', 'm', 0, { opt: true }), opt('pos', 'Beam position', [['int', 'Interior'], ['end', 'End (L-beam)']], 'int'), num('DLk', 'Floor dead load (with S)', 'kPa', 0, { opt: true }), num('LLk', 'Floor live load (with S)', 'kPa', 0, { opt: true }), num('sw', 'Beam weight not in DL (optional)', 'kN/m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
   { id: 't-cap', ch: 3, title: 'T-beam: φMn for given As', fn: tbeamCapacity, f: [num('bf', 'bf (0 = compute from L and S)', 'mm', 900, { opt: true }), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 6, { opt: true }), num('db', 'Bar diameter', 'mm', 28, { opt: true }), num('L', 'Span L', 'm', 0, { opt: true }), num('S', 'Beam spacing S (c/c)', 'm', 0, { opt: true }), opt('pos', 'Beam position', [['int', 'Interior'], ['end', 'End (L-beam)']], 'int'), num('DLk', 'Total dead load (for max live load)', 'kPa', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['10', '10'], ['11', '11'], ['14', '14'], ['16', '16']], '8')] },
   { id: 't-bal', ch: 3, title: 'T-beam: balanced and maximum steel', fn: tbeamBalanced, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 310), num('t', 't (flange)', 'mm', 110), num('d', 'd', 'mm', 460), num('fc', "f'c", 'MPa', 20.7), num('fy', 'fy', 'MPa', 414)] },
   { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 600, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), opt('lim', 'Singly reinforced portion limited to', [['0.004', 'ρmax, εt = 0.004 (book)'], ['0.005', 'εt = 0.005, tension-controlled φ = 0.90']], '0.004')] },

@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.7.0';
+const VERSION = '1.8.1';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -198,7 +198,7 @@ async function readPhotos() {
 const detPick = $('detPick');
 detPick.innerHTML = pick.innerHTML;
 let detected = null;
-const LBL = k => ({ DLk: 'DL', LLk: 'LL', sw: 'wbeam', S: 'S', MDL: 'MDL', MLL: 'MLL', wD: 'wD', wL: 'wL', ln: 'ln', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
+const LBL = k => ({ swc: 'sw', DLk: 'DL', LLk: 'LL', sw: 'wbeam', S: 'S', MDL: 'MDL', MLL: 'MLL', wD: 'wD', wL: 'wL', ln: 'ln', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
 const KEEP = new Set(['legs', 'k', 'bdns', 'cover', 'dbt', 'ds', 'fsa', 'layers', 'alpha', 'bt', 'h_slab']);
 function plan(id, values, selects) {
   const s = SOLVERS.find(x => x.id === id), rows = [];
@@ -218,7 +218,7 @@ function plan(id, values, selects) {
   const vu = R('Vu');
   if (vu && !['Vu', 'wD', 'wL'].some(has)) { vu.st = 'miss'; for (const k of ['ln', 'wD', 'wL']) { const r = R(k); if (r && !has(k)) { r.st = 'alt'; r.val = ''; } } }
   const bf = R('bf');
-  if (bf && !has('bf') && !(has('L') && has('S'))) { bf.st = 'miss'; const s = R('S'); if (s && !has('S')) { s.st = 'alt'; s.val = ''; } }
+  if (bf && !has('bf') && !((has('L') || has('ln')) && (has('S') || has('swc')))) { bf.st = 'miss'; const s = R('S'); if (s && !has('S')) { s.st = 'alt'; s.val = ''; } }
   return rows;
 }
 function showDetect() {
