@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -420,5 +420,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 const sv = store.get('rcd.solver', SOLVERS[0].id); if (SOLVERS.some(s => s.id === sv)) pick.value = sv;
 drawFields(false); drawHist();
 showView(store.get('rcd.view', 'calc'));
-const h = store.get(HK, []); if (h[0]) { renderMd(h[0].md); setStatus('Last solution'); }
+renderMd(''); setStatus('Ready');
 })();
