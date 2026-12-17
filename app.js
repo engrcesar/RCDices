@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -421,4 +421,6 @@ const sv = store.get('rcd.solver', SOLVERS[0].id); if (SOLVERS.some(s => s.id ==
 drawFields(false); drawHist();
 showView(store.get('rcd.view', 'calc'));
 renderMd(''); setStatus('Ready');
+$('notes').value = ''; $('det').hidden = true; $('photoMsg').textContent = ''; $('calcMsg').textContent = '';
+addEventListener('pageshow', e => { if (e.persisted) { renderMd(''); setStatus('Ready'); $('notes').value = ''; $('det').hidden = true; images = []; drawThumbs(); } });
 })();
