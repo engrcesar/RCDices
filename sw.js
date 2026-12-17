@@ -2,7 +2,7 @@
    Updates arrive automatically: app files are fetched fresh from the network whenever online
    (falling back to the cache offline), so pushing to GitHub is enough. Bumping VERSION is optional
    and only forces a full re-download of the cache. */
-const VERSION = 'rcd-v1.5.0';
+const VERSION = 'rcd-v1.6.0';
 const FILES = [
   './', './index.html', './app.js', './solvers.js', './parse.js', './prompt.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png',

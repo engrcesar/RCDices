@@ -10,7 +10,7 @@ function normalize(raw) {
     .replace(/(\d),(\d{3})\b/g, '$1$2')                 // 200,000 -> 200000
     .replace(/(\d)\s*\.\s*(\d)/g, '$1.$2')              // 20 . 7 -> 20.7
     .replace(/(\d)\s*[oO](?=\s*(mm|MPa|kN|m\b))/g, '$10') // 30O mm -> 300 mm
-    .replace(/\bmm\s*(\?|2|²|\^2|sq)/gi, 'mm2 ')
+    .replace(/\bmm\s*(\?|2|²|\^2|sq)(?![0-9.])/gi, 'mm2 ')
     .replace(/\bsq\.?\s*mm\b/gi, 'mm2 ')
     .replace(/kN\s*[-·.•*]?\s*m\b(?!m)/gi, 'kNm ')
     .replace(/kN\s*\/\s*m\b(?!m)/gi, 'kN/m ')
@@ -26,7 +26,7 @@ function quantities(s) {
   Q.lastIndex = 0;
   while ((m = Q.exec(s))) {
     out.push({ v: parseFloat(m[1]), u: m[2].toLowerCase() === 'knm' ? 'kNm' : m[2].replace(/^kn/i, 'kN').replace(/^mpa$/i, 'MPa').replace(/^kpa$/i, 'kPa'), i: m.index, end: m.index + m[0].length,
-      pre: s.slice(Math.max(0, m.index - 48), m.index).toLowerCase(), post: s.slice(m.index + m[0].length, m.index + m[0].length + 22).toLowerCase() });
+      pre: s.slice(Math.max(0, m.index - 90), m.index).toLowerCase(), post: s.slice(m.index + m[0].length, m.index + m[0].length + 22).toLowerCase() });
   }
   return out;
 }
@@ -37,7 +37,7 @@ function extract(text) {
   const set = (k, val, why) => { if (v[k] == null && Number.isFinite(val) && val > 0) { v[k] = val; src[k] = why; } };
 
   /* bars: "4-25mm", "4 pcs 25 mm", "4 – Ø25"; classified as tension/compression from nearby words */
-  const barRe = /(\d{1,2})\s*(?:pcs\.?|nos?\.?|no\.|-|–|—|_|~)\s*(?:[øφ∅]\s*)?(\d{2})\s*(?:mm|ø|φ)?(?:\s*(?:dia|diameter|bars?|ø|φ))?/gi;
+  const barRe = /(\d{1,2})\s*(?:pcs\.?|nos?\.?|no\.|-|–|—|_|~)\s*(?:[øφ∅Ø]\s*)?(\d{2})(?=\s*(?:mm|ø|φ|∅|Ø|@|dia|bars?|rsb))\s*(?:mm|ø|φ|∅|Ø)?(?:\s*(?:dia|diameter|bars?|ø|φ|Ø))?/gi;
   const groups = [];
   let m;
   while ((m = barRe.exec(s))) {
@@ -69,7 +69,7 @@ function extract(text) {
       if (/^\s*(stirrups?|ties?|hoops?)/.test(after) && x <= 16) { set('ds', x, tag); continue; }
       if (/^\s*(in\s+)?(diameter|dia)/.test(after) && x > 150) { set('D', x, tag); continue; }
       if (last(pre, /flange width|width of (the )?flange|effective width/) || /\bb\s*f\s*=\s*$|\bby\s*=\s*$|\bbf\s*=?\s*$/.test(pre)) set('bf', x, tag);
-      else if (last(pre, /flange thickness|slab thickness|thickness of (the )?(flange|slab)|\bt\s*=\s*$|\bhf\b/)) set('t', x, tag);
+      else if (last(pre, /flange thickness|slab thickness|thickness of (the )?(flange|slab)|\bt\s*=\s*$|\bhf\b|\bh\s*f\s*=\s*$|slab is\s*(h\s*f?\s*=)?\s*$/) || (/^\s*thick/.test(after) && /slab/.test(pre.slice(-25)))) set('t', x, tag);
       else if (last(pre, /web|stem/) || /\bb\s*w\s*=\s*$|\bb,+\s*=\s*$|\bbw\s*=?\s*$/.test(pre)) set('bw', x, tag);
       else if (last(pre, /eccentric|\be\s*=\s*$/)) set('e', x, tag);
       else if (last(pre, /stirrup|\bties?\b|hoop|lateral/) && x <= 16) set('ds', x, tag);
@@ -102,12 +102,14 @@ function extract(text) {
       else if (/dead|\bdl\b|\bwd\b|w\s*_?\s*d\s*=\s*$|superimposed|weight/.test(pre.slice(-40))) set('wD', x, tag);
       else if (/factored|\bwu\b|ultimate/.test(pre.slice(-30))) set('wu', x, tag);
     } else if (u === 'kPa') {
-      if (last(pre, /live|\bll\b|occupancy/)) set('LL', x, tag);
-      else if (last(pre, /superimposed|\bsdl\b|finish|ceiling|partition/)) set('SDL', x, tag);
+      if (last(pre, /superimposed|\bsdl\b|finish|ceiling|partition/)) set('SDL', x, tag);
+      else if (last(pre, /live|\bll\b|occupancy/)) set('LL', x, tag);
+      else if (/dead load[^0-9]{0,70}$/.test(pre)) set('DL', x, tag);
       else if (last(pre, /factored|\bwu\b|ultimate/)) set('wu', x, tag);
       else if (last(pre, /dead|\bdl\b/)) set('DL', x, tag);
     } else if (u === 'm') {
       if (last(pre, /unsupported|height|effective length/)) set('Lu', x * 1000, tag);
+      else if (last(pre, /spaced|spacing|center[- ]to[- ]center|\bs\s*=\s*$/)) set('S', x, tag);
       else if (last(pre, /clear span|\bln\b|l\s*n\s*=/)) set('ln', x, tag);
       else if (last(pre, /long|l2|l\s*2/)) set('l2', x, tag);
       else if (last(pre, /short|l1|l\s*1/)) set('l1', x, tag);
@@ -131,6 +133,7 @@ function extract(text) {
     while ((q = lone.exec(raw))) { const x = +q[1]; if (x >= 150 && x <= 1200 && x !== v.d && x !== v.h && x !== v.dp) { set('b', x, q[0].trim() + ' (figure)'); break; } }
   }
   if (v.d != null && v.dp != null && v.d <= v.dp) delete v.d;
+  if (v.bf != null && v.bw != null && v.bf <= v.bw) delete v.bf;
   if (v.Mends && v.Mends.length >= 2) { const a = v.Mends.slice(0, 2).sort((p, q) => p - q); set('M1', a[0], 'end moments'); set('M2', a[1], 'end moments'); }
   delete v.Mends;
   const kk = /\bk\s*=\s*(\d(?:\.\d+)?)/.exec(low); if (kk) set('k', +kk[1], kk[0]);
@@ -184,6 +187,8 @@ function merge(texts) {
 }
 function analyze(text) {
   const { v, src, flags, low } = Array.isArray(text) ? merge(text.filter(Boolean)) : extract(text);
+  if (v.bf != null && v.bw != null && v.bf <= v.bw) delete v.bf;
+  if (v.d != null && v.dp != null && v.d <= v.dp) delete v.d;
   let id = detect(low);
   if (typeof id === 'object') {
     const hasSteel = v.As > 0 || (v.n > 0 && v.db > 0);
@@ -203,7 +208,7 @@ function analyze(text) {
     case 'b-bal': copy('b', 'd', 'fc', 'fy'); break;
     case 't-bal': copy('bf', 'bw', 't', 'd', 'fc', 'fy'); if (!out.bw) put('bw', v.b); break;
     case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db', 'wD', 'wL'); put('L', v.L || v.ln); if (!out.bw) put('bw', v.b); break;
-    case 't-cap': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'As', 'n', 'db'); if (!out.bw) put('bw', v.b); break;
+    case 't-cap': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'As', 'n', 'db', 'S'); put('L', v.L || v.ln); put('DLk', v.DL); if (!out.bw) put('bw', v.b); break;
     case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'wD', 'wL'); put('L', v.L || v.ln); break;
     case 'd-cap': copy('b', 'd', 'dp', 'fc', 'fy', 'As', 'Asp'); break;
     case 'shear': copy('d', 'fc', 'Vu', 'ds', 'legs', 'wD', 'wL'); put('ln', v.ln || v.L); put('bw', v.bw || v.b); put('fyt', v.fyt || v.fy); break;
@@ -219,6 +224,7 @@ function analyze(text) {
   const sel = {};
   if (id === 'col-ax') { sel.type = flags.spiral ? 'spiral' : 'tied'; sel.shape = flags.circular ? 'circular' : 'rect'; }
   if (id === 'slender') { sel.curv = flags.double ? 'double' : 'single'; sel.trans = flags.trans ? 'yes' : 'no'; }
+  if (id === 't-cap') sel.pos = /exterior|end beam|edge beam|l-?beam|spandrel/.test(low) ? 'end' : 'int';
   if (id === 'd-req') sel.lim = flags.tc005 ? '0.005' : '0.004';
   if (id === 'dev') { sel.top = flags.top ? 'yes' : 'no'; sel.epoxy = flags.epoxy ? 'b' : 'none'; }
   return { id, values: out, selects: sel, src };

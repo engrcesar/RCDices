@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -198,7 +198,7 @@ async function readPhotos() {
 const detPick = $('detPick');
 detPick.innerHTML = pick.innerHTML;
 let detected = null;
-const LBL = k => ({ MDL: 'MDL', MLL: 'MLL', wD: 'wD', wL: 'wL', ln: 'ln', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
+const LBL = k => ({ DLk: 'DL', S: 'S', MDL: 'MDL', MLL: 'MLL', wD: 'wD', wL: 'wL', ln: 'ln', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
 const KEEP = new Set(['legs', 'k', 'bdns', 'cover', 'dbt', 'ds', 'fsa', 'layers', 'alpha', 'bt', 'h_slab']);
 function plan(id, values, selects) {
   const s = SOLVERS.find(x => x.id === id), rows = [];
