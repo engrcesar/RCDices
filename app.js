@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -198,7 +198,7 @@ async function readPhotos() {
 const detPick = $('detPick');
 detPick.innerHTML = pick.innerHTML;
 let detected = null;
-const LBL = k => ({ fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
+const LBL = k => ({ MDL: 'MDL', MLL: 'MLL', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
 const KEEP = new Set(['legs', 'k', 'bdns', 'cover', 'dbt', 'ds', 'fsa', 'layers', 'alpha', 'bt', 'h_slab']);
 function plan(id, values, selects) {
   const s = SOLVERS.find(x => x.id === id), rows = [];
@@ -208,6 +208,9 @@ function plan(id, values, selects) {
     else if (KEEP.has(f.k) || (id === 'slab1' && f.k === 'h') || (id === 'slab2' && (f.k === 'alpha' || f.k === 'bt'))) rows.push({ f, val: f.def, st: f.opt && !f.def ? 'blank' : 'as' });
     else rows.push({ f, val: '', st: f.opt ? 'blank' : 'miss' });
   }
+  // need either Mu or the service moments
+  const mu = rows.find(r => r.f.k === 'Mu'), md = rows.find(r => r.f.k === 'MDL'), ml = rows.find(r => r.f.k === 'MLL');
+  if (mu && md && ml && mu.st === 'blank' && md.st === 'blank' && ml.st === 'blank') mu.st = 'miss';
   return rows;
 }
 function showDetect() {

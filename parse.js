@@ -73,7 +73,7 @@ function extract(text) {
       else if (last(pre, /web|stem/) || /\bb\s*w\s*=\s*$|\bb,+\s*=\s*$|\bbw\s*=?\s*$/.test(pre)) set('bw', x, tag);
       else if (last(pre, /eccentric|\be\s*=\s*$/)) set('e', x, tag);
       else if (last(pre, /stirrup|\bties?\b|hoop|lateral/) && x <= 16) set('ds', x, tag);
-      else if (/\bd\s*['’]\s*=\s*$|\bd\s+'\s*=\s*$/.test(pre) || last(pre, /compression (steel|bars?|reinforcement)[^.]{0,25}(centroid|from|at)/)) set('dp', x, tag);
+      else if (/d\s*(['’"]|'')\s*=\s*$|\bd\s+'\s*=\s*$/.test(pre) || last(pre, /compression (steel|bars?|reinforcement)[^.]{0,25}(centroid|from|at)/)) set('dp', x, tag);
       else if (last(pre, /ffective depth|ective depth|eff\.? depth|\bd\s*=\s*$|depth to (the )?(centroid|tension)/)) set('d', x, tag);
       else if (last(pre, /total depth|overall depth|\bh\s*=\s*$|thick(ness)?|\bdepth of/) || /^\s*(deep|thick|depth)/.test(after)) { if (/slab/.test(low) && !v.h && x <= 300) set('h', x, tag); else set('h', x, tag); }
       else if (last(pre, /cover/)) set('cover', x, tag);
@@ -85,6 +85,8 @@ function extract(text) {
       else if (/^\s*(diameter|dia)/.test(after) && x > 200) set('D', x, tag);
     } else if (u === 'kNm') {
       if (last(pre, /tors|twist|\btu\b/)) set('Tu', x, tag);
+      else if (/dead[^0-9]{0,28}moment[^0-9]{0,14}$|\bm\s*_?\s*dl\s*=?\s*$|\bmd\s*=?\s*$|moment due to dead[^0-9]{0,10}$/.test(pre)) set('MDL', x, tag);
+      else if (/live[^0-9]{0,28}moment[^0-9]{0,14}$|\bm\s*_?\s*ll\s*=?\s*$|\bml\s*=?\s*$|moment due to live[^0-9]{0,10}$/.test(pre)) set('MLL', x, tag);
       else if (last(pre, /m1|smaller/)) set('M1', x, tag);
       else if (last(pre, /m2|larger|bigger/)) set('M2', x, tag);
       else if (last(pre, /service|working|unfactored|allowable|bending moment of|m\s*=\s*$/) && /working stress|allowable|service|alternate/.test(low)) set('M', x, tag);
@@ -134,7 +136,8 @@ function extract(text) {
     spiral: /spiral/.test(low), circular: /circular|round column|in diameter|diameter of the column|column diameter/.test(low),
     double: /double curvature|reverse curvature/.test(low), single: /single curvature/.test(low),
     top: /top bars?|more than 300 ?mm of (fresh )?concrete/.test(low), epoxy: /epoxy/.test(low),
-    trans: /transverse load|lateral load between/.test(low)
+    trans: /transverse load|lateral load between/.test(low),
+    tc005: /=\s*0\.005|tension[-\s]*controlled/.test(low)
   };
   return { v, src, flags, low };
 }
@@ -179,23 +182,24 @@ function analyze(text) {
   let id = detect(low);
   if (typeof id === 'object') {
     const hasSteel = v.As > 0 || (v.n > 0 && v.db > 0);
-    const capacity = hasSteel && (id.cap || !(v.Mu > 0));
+    const hasM = v.Mu > 0 || v.MDL > 0 || v.MLL > 0;
+    const capacity = hasSteel && (id.cap || !hasM);
     const r3 = x => Math.round(x * 1000) / 1000;
     if (id.fam === 'd' && v.nc > 0 && v.dbc > 0) { v.Asp = v.Asp || r3(v.nc * Math.PI / 4 * v.dbc ** 2); }
     if (id.fam === 'd' && hasSteel && !v.As) v.As = r3(v.n * Math.PI / 4 * v.db ** 2);
-    id = (id.fam === 'd' ? 'd-' : id.fam === 't' ? 't-' : 'b-') + (id.bal && !hasSteel && !(v.Mu > 0) && id.fam !== 'd' ? 'bal' : capacity ? 'cap' : 'req');
+    id = (id.fam === 'd' ? 'd-' : id.fam === 't' ? 't-' : 'b-') + (id.bal && !hasSteel && !hasM && id.fam !== 'd' ? 'bal' : capacity ? 'cap' : 'req');
   }
   const out = {};
   const put = (k, val) => { if (val != null && Number.isFinite(+val) && +val > 0) out[k] = +val; };
   const copy = (...ks) => ks.forEach(k => put(k, v[k]));
   switch (id) {
-    case 'b-req': copy('b', 'd', 'fc', 'fy', 'Mu', 'db'); break;
+    case 'b-req': copy('b', 'd', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'db'); break;
     case 'b-cap': copy('b', 'd', 'fc', 'fy', 'As', 'n', 'db'); break;
     case 'b-bal': copy('b', 'd', 'fc', 'fy'); break;
     case 't-bal': copy('bf', 'bw', 't', 'd', 'fc', 'fy'); if (!out.bw) put('bw', v.b); break;
     case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db'); if (!out.bw) put('bw', v.b); break;
     case 't-cap': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'As', 'n', 'db'); if (!out.bw) put('bw', v.b); break;
-    case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu'); break;
+    case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu', 'MDL', 'MLL'); break;
     case 'd-cap': copy('b', 'd', 'dp', 'fc', 'fy', 'As', 'Asp'); break;
     case 'shear': copy('d', 'fc', 'Vu', 'ds', 'legs'); put('bw', v.bw || v.b); put('fyt', v.fyt || v.fy); break;
     case 'tors': copy('b', 'h', 'd', 'cover', 'ds', 'fc', 'fy', 'Tu', 'Vu'); put('fyt', v.fyt || v.fy); break;
@@ -210,6 +214,7 @@ function analyze(text) {
   const sel = {};
   if (id === 'col-ax') { sel.type = flags.spiral ? 'spiral' : 'tied'; sel.shape = flags.circular ? 'circular' : 'rect'; }
   if (id === 'slender') { sel.curv = flags.double ? 'double' : 'single'; sel.trans = flags.trans ? 'yes' : 'no'; }
+  if (id === 'd-req') sel.lim = flags.tc005 ? '0.005' : '0.004';
   if (id === 'dev') { sel.top = flags.top ? 'yes' : 'no'; sel.epoxy = flags.epoxy ? 'b' : 'none'; }
   return { id, values: out, selects: sel, src };
 }

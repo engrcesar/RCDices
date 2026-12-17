@@ -90,15 +90,29 @@ function rectTC(D, b, d, fc) {
   }
   return { c, a, M };
 }
+/* factored moment from service dead/live moments when Mu is not given */
+function factoredMu(v) {
+  if (v.Mu > 0) return { Mu: v.Mu, fromService: false };
+  const D = v.MDL > 0 ? v.MDL : 0, L = v.MLL > 0 ? v.MLL : 0;
+  if (!(D + L > 0)) bad('Enter Mu, or the service dead and live load moments.');
+  return { Mu: 1.2 * D + 1.6 * L, fromService: true, D, L };
+}
+function muStep(Dc, m) {
+  if (!m.fromService) return;
+  Dc.step('Factored moment');
+  Dc.eq(S`M_u = 1.2M_{DL} + 1.6M_{LL} = 1.2(${g(m.D)}) + 1.6(${g(m.L)}) = ${f3(m.Mu)}\ \text{kN·m}`);
+}
 function rhoMin(fc, fy) { const r1 = 0.25 * Math.sqrt(fc) / fy, r2 = 1.4 / fy; return { r1, r2, r: Math.max(r1, r2) }; }
 
 function beamRequiredAs(v) {
-  need(v, ['b', 'd', 'fc', 'fy', 'Mu']);
-  const { b, d, fc, fy, Mu, db } = v;
+  need(v, ['b', 'd', 'fc', 'fy']);
+  const mu = factoredMu(v), Mu = mu.Mu;
+  const { b, d, fc, fy, db } = v;
   const D = new Doc('Required tension steel of a rectangular beam', 2, '2.3.3');
   const B1 = beta1(fc);
-  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$`, S`$f_y = ${g(fy)}$ MPa`, S`$M_u = ${g(Mu)}$ kN·m`].concat(db ? [S`Bar diameter $d_b = ${g(db)}$ mm`] : []));
+  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$`, S`$f_y = ${g(fy)}$ MPa`, mu.fromService ? S`$M_{DL} = ${g(mu.D)}$ kN·m, $M_{LL} = ${g(mu.L)}$ kN·m` : S`$M_u = ${g(Mu)}$ kN·m`].concat(db ? [S`Bar diameter $d_b = ${g(db)}$ mm`] : []));
   D.req([S`Required tension steel area $A_s$` + (db ? ' and number of bars' : '')]);
+  muStep(D, mu);
   D.step('Solve for ρmax and φMn,max');
   const mx = rectMax(D, b, d, fc, fy);
   if (mx.M < Mu) {
@@ -363,33 +377,47 @@ function tbeamBalanced(v) {
 }
 
 function doublyRequired(v) {
-  need(v, ['b', 'd', 'dp', 'fc', 'fy', 'Mu']);
-  const { b, d, dp, fc, fy, Mu } = v;
+  need(v, ['b', 'd', 'dp', 'fc', 'fy']);
+  const { b, d, dp, fc, fy } = v;
+  const mu = factoredMu(v), Mu = mu.Mu;
+  const tc = String(v.lim) === '0.005';
   const B1 = beta1(fc);
   const D = new Doc('Tension and compression steel of a doubly reinforced beam', 3, '3.3.1');
-  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm, $d' = ${g(dp)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, S`$M_u = ${g(Mu)}$ kN·m`]);
-  D.req([S`Tension steel $A_s$ and compression steel $A'_s$`]);
-  D.step('Solve for φMn,max');
-  const mx = rectMax(D, b, d, fc, fy);
-  if (mx.M >= Mu) { D.ok(S`$\phi M_{n,max} = ${f3(mx.M)} \ge M_u$ → compression steel is not needed; design as singly reinforced (Chapter 2).`); D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.3.1'); return D.md(); }
-  D.ok(S`$\phi M_{n,max} = ${f3(mx.M)} < M_u = ${g(Mu)}$ → doubly reinforced.`);
-  D.step('For Mu1 (concrete couple)');
-  const As1 = 0.85 * fc * mx.a * b / fy;
-  D.eq(S`M_{u1} = \phi M_{n,max} = ${f3(mx.M)}\ \text{kN·m},\qquad A_{s1} = \frac{0.85f'_c a b}{f_y} = \frac{0.85(${g(fc)})(${f3(mx.a)})(${g(b)})}{${g(fy)}} = ${f3(As1)}\ \text{mm}^2`);
-  D.step('For Mu2 (steel couple)');
-  const Mu2 = Mu - mx.M, c = mx.c, fs = Math.min(fy, 600 * (d - c) / c), fsp0 = 600 * (c - dp) / c, fsp = Math.min(fy, fsp0);
-  D.eq(S`M_{u2} = M_u - M_{u1} = ${g(Mu)} - ${f3(mx.M)} = ${f3(Mu2)}\ \text{kN·m}`);
-  D.eq(S`f_s = 600\,\frac{d - c}{c} = ${f3(600 * (d - c) / c)}\ \text{MPa} ${600 * (d - c) / c >= fy ? S`\ge f_y \Rightarrow f_s = f_y` : ''}`);
-  D.eq(S`f'_s = 600\,\frac{c - d'}{c} = 600\,\frac{${f3(c)} - ${g(dp)}}{${f3(c)}} = ${f3(fsp0)}\ \text{MPa} ${fsp0 >= fy ? S`\ge f_y \Rightarrow f'_s = f_y` : S`< f_y\ (\text{compression steel does not yield})`}`);
+  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm, $d' = ${g(dp)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`,
+    mu.fromService ? S`$M_{DL} = ${g(mu.D)}$ kN·m, $M_{LL} = ${g(mu.L)}$ kN·m, $U = 1.2D + 1.6L$` : S`$M_u = ${g(Mu)}$ kN·m`,
+    tc ? S`Singly reinforced portion limited to $\varepsilon_t = 0.005$ (tension-controlled, $\phi = 0.90$)` : S`Singly reinforced portion at $\rho_{max}$ ($\varepsilon_t = 0.004$)`,
+    'Concrete displaced by the compression steel is neglected']);
+  D.req([S`$M_{n1}$ of the singly reinforced portion`, S`$M_{n2}$ carried by the compression steel couple`, S`Compression steel $A'_s$ and total tension steel $A_s$`]);
+  muStep(D, mu);
+  D.step(tc ? 'Singly reinforced portion at εt = 0.005' : 'Singly reinforced portion at ρmax (εt = 0.004)');
+  const c = tc ? 3 / 8 * d : 3 / 7 * d, a = B1 * c, phi = tc ? 0.9 : 0.65 + 0.25 * (800 - fy) / (1000 - fy);
+  const Cc = 0.85 * fc * a * b, Mn1 = Cc * (d - a / 2) / 1e6, As1 = Cc / fy;
+  D.eq(S`c = \tfrac{${tc ? 3 : 3}}{${tc ? 8 : 7}}d = \tfrac{${tc ? 3 : 3}}{${tc ? 8 : 7}}(${g(d)}) = ${f3(c)}\ \text{mm},\qquad a = \beta_1 c = ${f3(a)}\ \text{mm}`);
+  D.eq(S`C_c = 0.85f'_c a b = 0.85(${g(fc)})(${f3(a)})(${g(b)}) = ${f3(Cc / 1000)}\ \text{kN}`);
+  D.eq(S`M_{n1} = C_c\left(d - \tfrac{a}{2}\right) = ${f3(Cc / 1000)}\left(${g(d)} - \tfrac{${f3(a)}}{2}\right)/1000 = ${f3(Mn1)}\ \text{kN·m}`);
+  D.eq(S`A_{s1} = \frac{C_c}{f_y} = \frac{${f3(Cc)}}{${g(fy)}} = ${f3(As1)}\ \text{mm}^2`);
+  D.eq(tc ? S`\phi = 0.90` : S`\phi = 0.65 + 0.25\,\frac{800 - f_y}{1000 - f_y} = ${f3(phi)}`);
+  D.step('Moment to be carried by the compression steel couple');
+  const Mn = Mu / phi, Mn2 = Mn - Mn1;
+  D.eq(S`M_n = \frac{M_u}{\phi} = \frac{${f3(Mu)}}{${f3(phi)}} = ${f3(Mn)}\ \text{kN·m}`);
+  if (Mn2 <= 0) { D.ok(S`$M_n \le M_{n1}$ → compression steel is not needed; design as singly reinforced (Chapter 2).`); D.a('(a)', S`$M_{n1} = ${f3(Mn1)}$ kN·m ≥ $M_n = ${f3(Mn)}$ kN·m — singly reinforced is enough`); D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.3.1'); return D.md(); }
+  D.eq(S`M_{n2} = M_n - M_{n1} = ${f3(Mn)} - ${f3(Mn1)} = ${f3(Mn2)}\ \text{kN·m}`);
+  D.step('Stress in the compression steel');
+  const fsp0 = 600 * (c - dp) / c, fsp = Math.min(fy, fsp0);
+  D.eq(S`f'_s = 600\,\frac{c - d'}{c} = 600\,\frac{${f3(c)} - ${g(dp)}}{${f3(c)}} = ${f3(fsp0)}\ \text{MPa}`);
+  D.ok(fsp0 >= fy ? S`$f'_s \ge f_y$ → compression steel yields, use $f'_s = f_y = ${g(fy)}$ MPa.` : S`$f'_s < f_y$ → compression steel does not yield, use $f'_s = ${f3(fsp)}$ MPa.`);
   if (fsp <= 0) bad("Compression steel is below the neutral axis (d' too large for this section).");
-  const As2 = Mu2 * 1e6 / (mx.phi * fs * (d - dp)), Asp = As2 * fs / fsp, As = As1 + As2;
-  D.eq(S`M_{u2} = \phi A_{s2} f_s (d - d') \;\Rightarrow\; A_{s2} = \frac{${f3(Mu2)}\times10^6}{${f3(mx.phi)}(${f3(fs)})(${g(d)} - ${g(dp)})} = ${f3(As2)}\ \text{mm}^2`);
-  D.eq(S`C_s = T_2:\ A'_s f'_s = A_{s2} f_s \;\Rightarrow\; A'_s = \frac{${f3(As2)}(${f3(fs)})}{${f3(fsp)}} = ${f3(Asp)}\ \text{mm}^2`);
+  D.step("Compression steel A's and tension steel As");
+  const Asp = Mn2 * 1e6 / (fsp * (d - dp)), As2 = Mn2 * 1e6 / (fy * (d - dp)), As = As1 + As2;
+  D.eq(S`M_{n2} = A'_s f'_s (d - d') \;\Rightarrow\; A'_s = \frac{${f3(Mn2)}\times10^6}{${f3(fsp)}(${g(d)} - ${g(dp)})} = ${f3(Asp)}\ \text{mm}^2`);
+  D.eq(S`A_{s2} = \frac{A'_s f'_s}{f_y} = \frac{M_{n2}}{f_y(d - d')} = ${f3(As2)}\ \text{mm}^2`);
   D.eq(S`A_s = A_{s1} + A_{s2} = ${f3(As1)} + ${f3(As2)} = ${f3(As)}\ \text{mm}^2`);
-  D.a('(a)', S`$A_s = ${f3(As)}\ \text{mm}^2$`);
-  D.a('(b)', S`$A'_s = ${f3(Asp)}\ \text{mm}^2$`);
-  D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.3 and 3.3.1 (the book takes $C_s = A\'_s f\'_s$ without deducting displaced concrete)');
-  D.ref('NSCP 2015 Table 421.2.2 (φ)');
+  D.a('(a)', S`$M_{n1} = ${f3(Mn1)}$ kN·m`);
+  D.a('(b)', S`$M_{n2} = ${f3(Mn2)}$ kN·m`);
+  D.a('(c)', S`$A'_s = ${f3(Asp)}\ \text{mm}^2$ ($f'_s = ${f3(fsp)}$ MPa)`);
+  D.a('(d)', S`$A_s = ${f3(As)}\ \text{mm}^2$`);
+  D.ref('Castro, Simplified RCD 2nd ed., Sec. 3.3 and 3.3.1 (displaced concrete neglected, $C_s = A\'_s f\'_s$)');
+  D.ref('NSCP 2015 Sec. 405.3 (load combinations), Table 421.2.2 (φ)');
   return D.md();
 }
 
@@ -864,13 +892,13 @@ const num = (k, label, unit, def, extra) => Object.assign({ k, label, unit, def,
 const opt = (k, label, opts, def) => ({ k, label, type: 'sel', opts, def });
 const fcfy = [num('fc', "f'c", 'MPa', 28), num('fy', 'fy', 'MPa', 420)];
 const SOLVERS = [
-  { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu', 'kN·m', 350), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
+  { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 350, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
   { id: 'b-cap', ch: 2, title: 'Rectangular beam: φMn for given As', fn: beamCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 4, { opt: true }), num('db', 'Bar diameter', 'mm', 25, { opt: true })] },
   { id: 'b-bal', ch: 2, title: 'Rectangular beam: balanced and maximum steel', fn: beamBalanced, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy] },
   { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu', 'kN·m', 500), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
   { id: 't-cap', ch: 3, title: 'T-beam: φMn for given As', fn: tbeamCapacity, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 6, { opt: true }), num('db', 'Bar diameter', 'mm', 28, { opt: true })] },
   { id: 't-bal', ch: 3, title: 'T-beam: balanced and maximum steel', fn: tbeamBalanced, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 310), num('t', 't (flange)', 'mm', 110), num('d', 'd', 'mm', 460), num('fc', "f'c", 'MPa', 20.7), num('fy', 'fy', 'MPa', 414)] },
-  { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu', 'kN·m', 600)] },
+  { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 600, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), opt('lim', 'Singly reinforced portion limited to', [['0.004', 'ρmax, εt = 0.004 (book)'], ['0.005', 'εt = 0.005, tension-controlled φ = 0.90']], '0.004')] },
   { id: 'd-cap', ch: 3, title: 'Doubly reinforced: φMn for given steel', fn: doublyCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('As', 'As', 'mm²', 4000), num('Asp', "A's", 'mm²', 1200)] },
   { id: 'shear', ch: 5, title: 'Shear: vertical stirrup spacing', fn: stirrups, f: [num('bw', 'bw', 'mm', 300), num('d', 'd', 'mm', 500), num('fc', "f'c", 'MPa', 28), num('fyt', 'fyt', 'MPa', 275), num('Vu', 'Vu at critical section', 'kN', 250), num('ds', 'Stirrup diameter', 'mm', 10), num('legs', 'Number of legs', '', 2)] },
   { id: 'tors', ch: 6, title: 'Torsion: check and closed stirrups', fn: torsion, f: [num('b', 'b', 'mm', 350), num('h', 'h', 'mm', 600), num('d', 'd', 'mm', 540), num('cover', 'Clear cover', 'mm', 40), num('ds', 'Stirrup diameter', 'mm', 12), num('fc', "f'c", 'MPa', 28), num('fy', 'fy (long.)', 'MPa', 420), num('fyt', 'fyt (stirrups)', 'MPa', 420), num('Tu', 'Tu', 'kN·m', 40), num('Vu', 'Vu', 'kN', 200)] },
