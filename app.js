@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -201,20 +201,24 @@ function showDetect() {
   const text = $('notes').value.trim();
   if (!text) { $('det').hidden = true; detected = null; return; }
   const r = RCDParse.analyze(text);
-  detected = { id: r.id, values: r.values, selects: r.selects };
+  detected = { id: r.id, values: r.values, selects: r.selects, extra: (detected && detected.extra) || {} };
   detPick.value = r.id;
   drawDetVals();
   $('det').hidden = false;
 }
 function drawDetVals() {
   if (!detected) return;
-  const rows = plan(detPick.value, detected.values, detected.selects);
+  detected.extra = detected.extra || {};
+  const rows = plan(detPick.value, Object.assign({}, detected.values, detected.extra), detected.selects);
   $('detVals').innerHTML = rows.filter(r => r.st !== 'sel' && r.st !== 'blank').map(r => {
-    const cls = r.st === 'miss' ? 'miss' : r.st === 'as' ? 'as' : '';
-    const v = r.st === 'miss' ? '?' : (r.f.type === 'sel' ? (r.f.opts.find(o => String(o[0]) === String(r.val)) || [0, r.val])[1] : r.val);
-    return `<span class="${cls}" title="${r.st === 'as' ? 'assumed default' : r.st === 'miss' ? 'not found — enter it' : 'read from the text'}">${esc(LBL(r.f.k))} = ${esc(v)}${r.f.unit && r.st !== 'miss' ? ' ' + esc(r.f.unit) : ''}</span>`;
+    if (r.st === 'miss') return `<label class="mv">${esc(LBL(r.f.k))} =<input id="m_${esc(r.f.k)}" data-k="${esc(r.f.k)}" type="number" inputmode="decimal" step="any" placeholder="?" aria-label="${esc(r.f.label)}">${r.f.unit ? `<small>${esc(r.f.unit)}</small>` : ''}</label>`;
+    const cls = r.st === 'as' ? 'as' : '', ex = detected.extra[r.f.k] != null;
+    const v = r.f.type === 'sel' ? (r.f.opts.find(o => String(o[0]) === String(r.val)) || [0, r.val])[1] : r.val;
+    return `<span class="${cls}${ex ? ' typed' : ''}" title="${r.st === 'as' ? 'assumed default' : 'read from the text'}">${esc(LBL(r.f.k))} = ${esc(v)}${r.f.unit ? ' ' + esc(r.f.unit) : ''}</span>`;
   }).join('');
 }
+$('detVals').addEventListener('input', e => { const k = e.target.dataset.k; if (k) { const x = parseFloat(e.target.value); if (x > 0) detected.extra[k] = x; else delete detected.extra[k]; } });
+$('detVals').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.k) { e.preventDefault(); $('v-photo').requestSubmit(); } });
 detPick.addEventListener('change', drawDetVals);
 let detT = 0;
 $('notes').addEventListener('input', () => { clearTimeout(detT); detT = setTimeout(showDetect, 300); });
@@ -242,6 +246,37 @@ function openInCalculator(id, values, selects) {
 }
 $('fields').addEventListener('input', e => e.target.classList.remove('miss', 'auto', 'as'));
 
+function solveHere() {
+  const id = detPick.value, s = SOLVERS.find(x => x.id === id);
+  // carry over values typed into the inline boxes (even before the input event fired)
+  for (const el of document.querySelectorAll('#detVals input[data-k]')) { const x = parseFloat(el.value); if (x > 0) detected.extra[el.dataset.k] = x; }
+  const rows = plan(id, Object.assign({}, detected.values, detected.extra), detected.selects);
+  const miss = rows.filter(r => r.st === 'miss');
+  if (miss.length) {
+    drawDetVals();
+    $('photoMsg').textContent = `Not found in the text: ${miss.map(r => LBL(r.f.k)).join(', ')}. Enter ${miss.length > 1 ? 'them' : 'it'} above and tap Solve.`;
+    const first = document.querySelector('#detVals input[data-k]'); if (first) { first.focus(); first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    setStatus('Needs input');
+    return false;
+  }
+  const v = {}, raw = {};
+  for (const r of rows) {
+    raw[r.f.k] = r.val === '' ? '' : String(r.val);
+    v[r.f.k] = r.f.type === 'num' ? (r.val === '' ? 0 : parseFloat(r.val)) : (r.f.k === 'coef' ? parseFloat(r.val) : r.val);
+  }
+  store.set('rcd.in.' + id, raw); store.set('rcd.solver', id);   // same values appear if you open Calculators
+  try {
+    const md = s.fn(v);
+    renderMd(md); setStatus('Solved offline'); record(md, 'calc');
+    $('photoMsg').textContent = '';
+    $('solBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  } catch (err) {
+    $('photoMsg').textContent = err.user ? err.message : 'Could not solve with these values: ' + err.message;
+    setStatus('Check values');
+    return false;
+  }
+}
 $('v-photo').addEventListener('submit', async e => {
   e.preventDefault();
   $('photoMsg').textContent = '';
@@ -252,22 +287,23 @@ $('v-photo').addEventListener('submit', async e => {
       text = await readPhotos();
       $('notes').value = text;
       $('prog').hidden = true;
-      if (!text) { $('photoMsg').textContent = "No text found. Retake the photo closer, flat and well lit."; return; }
+      if (!text) { $('photoMsg').textContent = 'No text found. Retake the photo closer, flat and well lit.'; return; }
       showDetect();
-      $('photoMsg').textContent = '';
-      $('det').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      $('scanGo').textContent = 'Solve';
-      return;                                     // let the user review what was read first
+      resetScanBtn();
     }
     if (!text) { $('photoMsg').textContent = 'Take a photo of the problem, or type it in the box.'; return; }
     if (!detected) showDetect();
-    openInCalculator(detPick.value, detected.values, detected.selects);
+    solveHere();
   } catch (err) {
     $('prog').hidden = true;
     $('photoMsg').textContent = 'Could not read the photo: ' + err.message;
   } finally { $('scanGo').disabled = false; }
 });
-function resetScanBtn() { $('scanGo').textContent = images.length && !$('notes').value.trim() ? 'Read photo' : 'Solve'; }
+$('detEdit').addEventListener('click', () => {
+  if (!detected) return;
+  openInCalculator(detPick.value, Object.assign({}, detected.values, detected.extra || {}), detected.selects);
+});
+function resetScanBtn() { $('scanGo').textContent = images.length && !$('notes').value.trim() ? 'Read & solve' : 'Solve'; }
 ['input', 'change'].forEach(ev => $('notes').addEventListener(ev, resetScanBtn));
 const _draw = drawThumbs; drawThumbs = function () { _draw(); resetScanBtn(); };
 

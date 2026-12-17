@@ -99,6 +99,10 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
 .dethead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dethead .l{margin:0}.dethead select{flex:1;min-width:200px}
 .vals{display:flex;flex-wrap:wrap;gap:6px}
 .vals span{font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:4px 8px;border-radius:4px;background:var(--slab)}
+.vals .mv{display:inline-flex;align-items:center;gap:6px;font:13px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:2px 4px 2px 8px;border-radius:4px;border:1px dashed var(--bad);color:var(--bad)}
+.vals .mv input{width:90px;min-height:36px;padding:4px 8px;font-size:16px;border:1.5px solid var(--bad);border-radius:4px;background:var(--card);color:var(--ink)}
+.vals .mv small{color:var(--mute)}
+.vals .typed{outline:1px solid var(--line)}
 .vals .miss{background:transparent;border:1px dashed var(--bad);color:var(--bad)}
 .vals .as{background:transparent;border:1px dashed var(--mute);color:var(--mute)}
 input.auto,select.auto{border-color:#b8a200;box-shadow:inset 0 0 0 1px #b8a200}
@@ -164,7 +168,7 @@ input.as{border-style:dashed}
         <textarea id="notes" rows="5" placeholder="A rectangular beam 300 mm wide has an effective depth of 500 mm…"></textarea>
       </div>
       <div class="det" id="det" hidden>
-        <div class="dethead"><span class="l">Detected</span><select id="detPick" aria-label="Problem type"></select></div>
+        <div class="dethead"><span class="l">Detected</span><select id="detPick" aria-label="Problem type"></select><button class="btn small" type="button" id="detEdit">Edit all values</button></div>
         <div class="vals" id="detVals"></div>
       </div>
       <p class="msg" id="photoMsg"></p>
