@@ -94,14 +94,22 @@ function rectTC(D, b, d, fc) {
 function factoredMu(v) {
   if (v.Mu > 0) return { Mu: v.Mu, fromService: false };
   const D = v.MDL > 0 ? v.MDL : 0, L = v.MLL > 0 ? v.MLL : 0;
-  if (!(D + L > 0)) bad('Enter Mu, or the service dead and live load moments.');
-  return { Mu: 1.2 * D + 1.6 * L, fromService: true, D, L };
+  if (D + L > 0) return { Mu: 1.2 * D + 1.6 * L, fromService: true, D, L };
+  const wD = v.wD > 0 ? v.wD : 0, wL = v.wL > 0 ? v.wL : 0, span = v.L > 0 ? v.L : 0, k = +v.mc > 0 ? +v.mc : 8;
+  if (wD + wL > 0 && span > 0) { const wu = 1.2 * wD + 1.6 * wL; return { Mu: wu * span * span / k, fromLoads: true, wD, wL, wu, span, k }; }
+  bad('Enter Mu, the service moments MDL and MLL, or the uniform loads wD, wL with the span L.');
 }
 function muStep(Dc, m) {
-  if (!m.fromService) return;
-  Dc.step('Factored moment');
-  Dc.eq(S`M_u = 1.2M_{DL} + 1.6M_{LL} = 1.2(${g(m.D)}) + 1.6(${g(m.L)}) = ${f3(m.Mu)}\ \text{kN·m}`);
+  if (m.fromService) {
+    Dc.step('Factored moment');
+    Dc.eq(S`M_u = 1.2M_{DL} + 1.6M_{LL} = 1.2(${g(m.D)}) + 1.6(${g(m.L)}) = ${f3(m.Mu)}\ \text{kN·m}`);
+  } else if (m.fromLoads) {
+    Dc.step('Factored load and moment');
+    Dc.eq(S`w_u = 1.2w_D + 1.6w_L = 1.2(${g(m.wD)}) + 1.6(${g(m.wL)}) = ${f3(m.wu)}\ \text{kN/m}`);
+    Dc.eq(S`M_u = \frac{w_u L^2}{${g(m.k)}} = \frac{${f3(m.wu)}(${g(m.span)})^2}{${g(m.k)}} = ${f3(m.Mu)}\ \text{kN·m}`);
+  }
 }
+const muGiven = m => m.fromService ? S`$M_{DL} = ${g(m.D)}$ kN·m, $M_{LL} = ${g(m.L)}$ kN·m` : m.fromLoads ? S`$w_D = ${g(m.wD)}$ kN/m, $w_L = ${g(m.wL)}$ kN/m, span $L = ${g(m.span)}$ m` : S`$M_u = ${g(m.Mu)}$ kN·m`;
 function rhoMin(fc, fy) { const r1 = 0.25 * Math.sqrt(fc) / fy, r2 = 1.4 / fy; return { r1, r2, r: Math.max(r1, r2) }; }
 
 function beamRequiredAs(v) {
@@ -110,13 +118,14 @@ function beamRequiredAs(v) {
   const { b, d, fc, fy, db } = v;
   const D = new Doc('Required tension steel of a rectangular beam', 2, '2.3.3');
   const B1 = beta1(fc);
-  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$`, S`$f_y = ${g(fy)}$ MPa`, mu.fromService ? S`$M_{DL} = ${g(mu.D)}$ kN·m, $M_{LL} = ${g(mu.L)}$ kN·m` : S`$M_u = ${g(Mu)}$ kN·m`].concat(db ? [S`Bar diameter $d_b = ${g(db)}$ mm`] : []));
+  D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$`, S`$f_y = ${g(fy)}$ MPa`, muGiven(mu)].concat(db ? [S`Bar diameter $d_b = ${g(db)}$ mm`] : []));
   D.req([S`Required tension steel area $A_s$` + (db ? ' and number of bars' : '')]);
   muStep(D, mu);
   D.step('Solve for ρmax and φMn,max');
   const mx = rectMax(D, b, d, fc, fy);
   if (mx.M < Mu) {
-    D.ok(S`$\phi M_{n,max} = ${f3(mx.M)} < M_u = ${g(Mu)}$ kN·m → compression reinforcement is necessary. Use the doubly reinforced beam solver (Chapter 3, Sec. 3.3.1).`);
+    D.ok(S`$\phi M_{n,max} = ${f3(mx.M)} < M_u = ${f3(Mu)}$ kN·m → compression reinforcement is necessary. Use the doubly reinforced beam solver (Chapter 3, Sec. 3.3.1).`);
+    D.a('(a)', S`$M_u = ${f3(Mu)}$ kN·m exceeds $\phi M_{n,max} = ${f3(mx.M)}$ kN·m — singly reinforced is not enough; design as doubly reinforced`);
     D.ref('Castro, Simplified RCD 2nd ed., Sec. 2.3.1.2 and 2.3.3, Step V');
     return D.md();
   }
@@ -241,13 +250,15 @@ function tMn(c, bf, bw, t, d, fc, B1) {
 }
 
 function tbeamRequiredAs(v) {
-  need(v, ['bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu']);
-  const { bf, bw, t, d, fc, fy, Mu, db } = v;
+  need(v, ['bf', 'bw', 't', 'd', 'fc', 'fy']);
+  const mu = factoredMu(v), Mu = mu.Mu;
+  const { bf, bw, t, d, fc, fy, db } = v;
   if (bf < bw) bad('Flange width bf must be at least bw.');
   const B1 = beta1(fc);
   const D = new Doc('Required tension steel of a T-beam', 3, '3.2.1');
-  D.given([S`$b_f = ${g(bf)}$ mm, $b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, S`$M_u = ${g(Mu)}$ kN·m`]);
+  D.given([S`$b_f = ${g(bf)}$ mm, $b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, muGiven(mu)]);
   D.req([S`Required tension steel area $A_s$`]);
+  muStep(D, mu);
   D.step('Solve for φMn,max');
   const cm = 3 / 7 * d, mx = tMn(cm, bf, bw, t, d, fc, B1), phm = 0.65 + 0.25 * (800 - fy) / (1000 - fy), Mmax = phm * mx.Mn / 1e6;
   D.eq(S`c_{max} = \tfrac{3}{7}d = ${f3(cm)}\ \text{mm},\qquad a = \beta_1 c_{max} = ${f3(mx.a)}\ \text{mm}`);
@@ -384,7 +395,7 @@ function doublyRequired(v) {
   const B1 = beta1(fc);
   const D = new Doc('Tension and compression steel of a doubly reinforced beam', 3, '3.3.1');
   D.given([S`$b = ${g(b)}$ mm, $d = ${g(d)}$ mm, $d' = ${g(dp)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`,
-    mu.fromService ? S`$M_{DL} = ${g(mu.D)}$ kN·m, $M_{LL} = ${g(mu.L)}$ kN·m, $U = 1.2D + 1.6L$` : S`$M_u = ${g(Mu)}$ kN·m`,
+    muGiven(mu),
     tc ? S`Singly reinforced portion limited to $\varepsilon_t = 0.005$ (tension-controlled, $\phi = 0.90$)` : S`Singly reinforced portion at $\rho_{max}$ ($\varepsilon_t = 0.004$)`,
     'Concrete displaced by the compression steel is neglected']);
   D.req([S`$M_{n1}$ of the singly reinforced portion`, S`$M_{n2}$ carried by the compression steel couple`, S`Compression steel $A'_s$ and total tension steel $A_s$`]);
@@ -475,14 +486,25 @@ function doublyCapacity(v) {
    CHAPTER 5 — shear (vertical stirrups)
    ===================================================================== */
 function stirrups(v) {
-  need(v, ['bw', 'd', 'fc', 'fyt', 'Vu', 'ds']);
-  const { bw, d, fc, fyt, Vu, ds } = v; const legs = v.legs > 0 ? v.legs : 2;
+  need(v, ['bw', 'd', 'fc', 'fyt', 'ds']);
+  const { bw, d, fc, fyt, ds } = v; const legs = v.legs > 0 ? v.legs : 2;
+  let Vu = v.Vu, sh = null;
+  if (!(Vu > 0)) {
+    const wD = v.wD > 0 ? v.wD : 0, wL = v.wL > 0 ? v.wL : 0, ln = v.ln > 0 ? v.ln : 0;
+    if (!(wD + wL > 0 && ln > 0)) bad('Enter Vu, or the uniform loads wD, wL with the clear span ln.');
+    const wu = 1.2 * wD + 1.6 * wL; sh = { wD, wL, ln, wu, Vs0: wu * ln / 2 }; Vu = wu * (ln / 2 - d / 1000);
+  }
   const D = new Doc('Design of vertical stirrups', 5, '5.3');
   const sq = Math.sqrt(fc), Av = legs * Ab(ds);
-  D.given([S`$b_w = ${g(bw)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa, $f_{yt} = ${g(fyt)}$ MPa`, S`$V_u = ${g(Vu)}$ kN (at the critical section)`, S`Stirrups: ${legs} legs of ${g(ds)} mm → $A_v = ${legs}\cdot\tfrac{\pi}{4}(${g(ds)})^2 = ${f3(Av)}$ mm²`]);
+  D.given([S`$b_w = ${g(bw)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa, $f_{yt} = ${g(fyt)}$ MPa`, sh ? S`$w_D = ${g(sh.wD)}$ kN/m, $w_L = ${g(sh.wL)}$ kN/m, clear span $l_n = ${g(sh.ln)}$ m` : S`$V_u = ${g(Vu)}$ kN (at the critical section)`, S`Stirrups: ${legs} legs of ${g(ds)} mm → $A_v = ${legs}\cdot\tfrac{\pi}{4}(${g(ds)})^2 = ${f3(Av)}$ mm²`]);
   D.req(['Required stirrup spacing']);
   D.step('Factored shear at the critical section');
-  D.p(S`$V_u = ${g(Vu)}$ kN (taken at $d$ from the face of support, NSCP 409.4.3).`);
+  if (sh) {
+    D.eq(S`w_u = 1.2w_D + 1.6w_L = 1.2(${g(sh.wD)}) + 1.6(${g(sh.wL)}) = ${f3(sh.wu)}\ \text{kN/m}`);
+    D.eq(S`V_{u,face} = \frac{w_u l_n}{2} = \frac{${f3(sh.wu)}(${g(sh.ln)})}{2} = ${f3(sh.Vs0)}\ \text{kN}`);
+    D.eq(S`V_u = w_u\left(\frac{l_n}{2} - d\right) = ${f3(sh.wu)}\left(\frac{${g(sh.ln)}}{2} - ${g(d / 1000)}\right) = ${f3(Vu)}\ \text{kN}`);
+    D.p('Critical section at $d$ from the face of support (NSCP 409.4.3.2).');
+  } else D.p(S`$V_u = ${g(Vu)}$ kN (taken at $d$ from the face of support, NSCP 409.4.3).`);
   D.step('Shear strength provided by concrete, Vc');
   const Vc = sq * bw * d / 6 / 1000, phi = 0.75;
   D.eq(S`V_c = \tfrac{1}{6}\lambda\sqrt{f'_c}\,b_w d = \tfrac{1}{6}(1)\sqrt{${g(fc)}}(${g(bw)})(${g(d)}) = ${f3(Vc)}\ \text{kN}`);
@@ -892,15 +914,15 @@ const num = (k, label, unit, def, extra) => Object.assign({ k, label, unit, def,
 const opt = (k, label, opts, def) => ({ k, label, type: 'sel', opts, def });
 const fcfy = [num('fc', "f'c", 'MPa', 28), num('fy', 'fy', 'MPa', 420)];
 const SOLVERS = [
-  { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 350, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
+  { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 350, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
   { id: 'b-cap', ch: 2, title: 'Rectangular beam: φMn for given As', fn: beamCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 4, { opt: true }), num('db', 'Bar diameter', 'mm', 25, { opt: true })] },
   { id: 'b-bal', ch: 2, title: 'Rectangular beam: balanced and maximum steel', fn: beamBalanced, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy] },
-  { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu', 'kN·m', 500), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
+  { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or loads below)', 'kN·m', 500, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
   { id: 't-cap', ch: 3, title: 'T-beam: φMn for given As', fn: tbeamCapacity, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 6, { opt: true }), num('db', 'Bar diameter', 'mm', 28, { opt: true })] },
   { id: 't-bal', ch: 3, title: 'T-beam: balanced and maximum steel', fn: tbeamBalanced, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 310), num('t', 't (flange)', 'mm', 110), num('d', 'd', 'mm', 460), num('fc', "f'c", 'MPa', 20.7), num('fy', 'fy', 'MPa', 414)] },
-  { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 600, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), opt('lim', 'Singly reinforced portion limited to', [['0.004', 'ρmax, εt = 0.004 (book)'], ['0.005', 'εt = 0.005, tension-controlled φ = 0.90']], '0.004')] },
+  { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 600, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), opt('lim', 'Singly reinforced portion limited to', [['0.004', 'ρmax, εt = 0.004 (book)'], ['0.005', 'εt = 0.005, tension-controlled φ = 0.90']], '0.004')] },
   { id: 'd-cap', ch: 3, title: 'Doubly reinforced: φMn for given steel', fn: doublyCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('As', 'As', 'mm²', 4000), num('Asp', "A's", 'mm²', 1200)] },
-  { id: 'shear', ch: 5, title: 'Shear: vertical stirrup spacing', fn: stirrups, f: [num('bw', 'bw', 'mm', 300), num('d', 'd', 'mm', 500), num('fc', "f'c", 'MPa', 28), num('fyt', 'fyt', 'MPa', 275), num('Vu', 'Vu at critical section', 'kN', 250), num('ds', 'Stirrup diameter', 'mm', 10), num('legs', 'Number of legs', '', 2)] },
+  { id: 'shear', ch: 5, title: 'Shear: vertical stirrup spacing', fn: stirrups, f: [num('bw', 'bw', 'mm', 300), num('d', 'd', 'mm', 500), num('fc', "f'c", 'MPa', 28), num('fyt', 'fyt', 'MPa', 275), num('Vu', 'Vu at critical section (or loads below)', 'kN', 250, { opt: true }), num('ln', 'Clear span ln', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), num('ds', 'Stirrup diameter', 'mm', 10), num('legs', 'Number of legs', '', 2)] },
   { id: 'tors', ch: 6, title: 'Torsion: check and closed stirrups', fn: torsion, f: [num('b', 'b', 'mm', 350), num('h', 'h', 'mm', 600), num('d', 'd', 'mm', 540), num('cover', 'Clear cover', 'mm', 40), num('ds', 'Stirrup diameter', 'mm', 12), num('fc', "f'c", 'MPa', 28), num('fy', 'fy (long.)', 'MPa', 420), num('fyt', 'fyt (stirrups)', 'MPa', 420), num('Tu', 'Tu', 'kN·m', 40), num('Vu', 'Vu', 'kN', 200)] },
   { id: 'col-ax', ch: 7, title: 'Column: axial capacity (tied or spiral)', fn: axialColumn, f: [opt('type', 'Column type', [['tied', 'Tied'], ['spiral', 'Spiral']], 'tied'), opt('shape', 'Shape', [['rect', 'Rectangular'], ['circular', 'Circular']], 'rect'), num('b', 'b', 'mm', 400, { opt: true }), num('h', 'h', 'mm', 400, { opt: true }), num('D', 'D (circular)', 'mm', 450, { opt: true }), ...fcfy, num('nb', 'Number of bars', '', 8), num('db', 'Bar diameter', 'mm', 25), num('Pu', 'Pu (optional check)', 'kN', 0, { opt: true })] },
   { id: 'col-ecc', ch: 7, title: 'Column: eccentric load (Pn, Mn)', fn: eccentricColumn, f: [num('b', 'b', 'mm', 400), num('h', 'h (bending direction)', 'mm', 500), num('dp', "d' (to bar centre)", 'mm', 65), ...fcfy, opt('layers', 'Bars per row from compression face', [['3,3', '3, 3'], ['2,2', '2, 2'], ['3,2,3', '3, 2, 3'], ['4,4', '4, 4'], ['4,2,4', '4, 2, 4'], ['3,2,2,3', '3, 2, 2, 3'], ['5,5', '5, 5'], ['4,2,2,4', '4, 2, 2, 4']], '3,2,3'), num('db', 'Bar diameter', 'mm', 25), num('e', 'Eccentricity e', 'mm', 150)] },

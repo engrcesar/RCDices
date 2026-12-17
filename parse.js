@@ -97,6 +97,10 @@ function extract(text) {
       else if (last(pre, /axial|\bpu\b|p\s*u\s*=|load|\bp\s*=/)) set('Pu', x, tag);
       else if (/shear|stirrup/.test(low) && !/column/.test(low)) set('Vu', x, tag);
       else set('Pu', x, tag);
+    } else if (u === 'kN/m') {
+      if (/live|\bll\b|\bwl\b|w\s*_?\s*l\s*=\s*$/.test(pre.slice(-40))) set('wL', x, tag);
+      else if (/dead|\bdl\b|\bwd\b|w\s*_?\s*d\s*=\s*$|superimposed|weight/.test(pre.slice(-40))) set('wD', x, tag);
+      else if (/factored|\bwu\b|ultimate/.test(pre.slice(-30))) set('wu', x, tag);
     } else if (u === 'kPa') {
       if (last(pre, /live|\bll\b|occupancy/)) set('LL', x, tag);
       else if (last(pre, /superimposed|\bsdl\b|finish|ceiling|partition/)) set('SDL', x, tag);
@@ -147,13 +151,14 @@ function detect(low) {
   if (has(/development length|anchorage|standard hook|lap splice|\bsplices?\b|\bl\s*d\s*=/)) return 'dev';
   if (has(/working stress|alternate design|allowable stress|modular ratio|transformed|cracked section|service load stress|uncracked/)) return 'wsd';
   if (has(/two[- ]way|direct design|column strip|middle strip/)) return 'slab2';
-  if (has(/one[- ]way|\bslab\b/)) return 'slab1';
+  const beam = has(/\bbeams?\b|girder|joist|t-?b[ec]am/);
+  if (has(/one[- ]way slab/) || (has(/\bslab\b/) && !beam)) return 'slab1';
   if (has(/torsion|torsional|twisting/)) return 'tors';
   if (has(/slender|unsupported length|effective length factor|moment magnif|sway|\bk\s*=/) && has(/column/)) return 'slender';
   if (has(/column|pedestal/)) return has(/eccentric|eccentricity|\be\s*=|bending|moment/) ? 'col-ecc' : 'col-ax';
   if (has(/shear|stirrup|\bvu\b/)) return 'shear';
   const cap = has(/capacity|strength|safe|ultimate moment|nominal moment|design moment|can (carry|resist|support)|maximum (moment|load)|φmn|resisting/);
-  const fam = has(/t-?b[ec]am|tee beam|flange/) ? 't' : has(/compression (steel|bars?|reinforcement)|doubly|a's\b/) ? 'd' : 'b';
+  const fam = has(/t-?b[ec]am|tee beam|flange|l-?beam|slab thickness|thickness of (the )?slab/) ? 't' : has(/compression (steel|bars?|reinforcement)|doubly|a's\b/) ? 'd' : 'b';
   const bal = has(/balanced|maximum (tension )?(steel|reinforcement)|maximum moment|max\.? steel/);
   return { fam, cap, bal };
 }
@@ -182,7 +187,7 @@ function analyze(text) {
   let id = detect(low);
   if (typeof id === 'object') {
     const hasSteel = v.As > 0 || (v.n > 0 && v.db > 0);
-    const hasM = v.Mu > 0 || v.MDL > 0 || v.MLL > 0;
+    const hasM = v.Mu > 0 || v.MDL > 0 || v.MLL > 0 || ((v.wD > 0 || v.wL > 0) && (v.L > 0 || v.ln > 0));
     const capacity = hasSteel && (id.cap || !hasM);
     const r3 = x => Math.round(x * 1000) / 1000;
     if (id.fam === 'd' && v.nc > 0 && v.dbc > 0) { v.Asp = v.Asp || r3(v.nc * Math.PI / 4 * v.dbc ** 2); }
@@ -193,15 +198,15 @@ function analyze(text) {
   const put = (k, val) => { if (val != null && Number.isFinite(+val) && +val > 0) out[k] = +val; };
   const copy = (...ks) => ks.forEach(k => put(k, v[k]));
   switch (id) {
-    case 'b-req': copy('b', 'd', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'db'); break;
+    case 'b-req': copy('b', 'd', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'db', 'wD', 'wL'); put('L', v.L || v.ln); break;
     case 'b-cap': copy('b', 'd', 'fc', 'fy', 'As', 'n', 'db'); break;
     case 'b-bal': copy('b', 'd', 'fc', 'fy'); break;
     case 't-bal': copy('bf', 'bw', 't', 'd', 'fc', 'fy'); if (!out.bw) put('bw', v.b); break;
-    case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db'); if (!out.bw) put('bw', v.b); break;
+    case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db', 'wD', 'wL'); put('L', v.L || v.ln); if (!out.bw) put('bw', v.b); break;
     case 't-cap': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'As', 'n', 'db'); if (!out.bw) put('bw', v.b); break;
-    case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu', 'MDL', 'MLL'); break;
+    case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'wD', 'wL'); put('L', v.L || v.ln); break;
     case 'd-cap': copy('b', 'd', 'dp', 'fc', 'fy', 'As', 'Asp'); break;
-    case 'shear': copy('d', 'fc', 'Vu', 'ds', 'legs'); put('bw', v.bw || v.b); put('fyt', v.fyt || v.fy); break;
+    case 'shear': copy('d', 'fc', 'Vu', 'ds', 'legs', 'wD', 'wL'); put('ln', v.ln || v.L); put('bw', v.bw || v.b); put('fyt', v.fyt || v.fy); break;
     case 'tors': copy('b', 'h', 'd', 'cover', 'ds', 'fc', 'fy', 'Tu', 'Vu'); put('fyt', v.fyt || v.fy); break;
     case 'col-ax': copy('b', 'h', 'D', 'fc', 'fy', 'db', 'Pu'); put('nb', v.n); if (v.b && !v.h && !flags.circular) put('h', v.b); break;
     case 'col-ecc': copy('b', 'h', 'fc', 'fy', 'db', 'e'); put('dp', v.dp || v.cover); break;
