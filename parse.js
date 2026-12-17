@@ -192,7 +192,7 @@ function analyze(text) {
   let id = detect(low);
   if (typeof id === 'object') {
     const hasSteel = v.As > 0 || (v.n > 0 && v.db > 0);
-    const hasM = v.Mu > 0 || v.MDL > 0 || v.MLL > 0 || ((v.wD > 0 || v.wL > 0) && (v.L > 0 || v.ln > 0));
+    const hasM = v.Mu > 0 || v.MDL > 0 || v.MLL > 0 || ((v.wD > 0 || v.wL > 0) && (v.L > 0 || v.ln > 0)) || ((v.LL > 0) && v.S > 0 && !/maximum (service )?live|safe live|allowable live/.test(low));
     const capacity = hasSteel && (id.cap || !hasM);
     const r3 = x => Math.round(x * 1000) / 1000;
     if (id.fam === 'd' && v.nc > 0 && v.dbc > 0) { v.Asp = v.Asp || r3(v.nc * Math.PI / 4 * v.dbc ** 2); }
@@ -207,7 +207,7 @@ function analyze(text) {
     case 'b-cap': copy('b', 'd', 'fc', 'fy', 'As', 'n', 'db'); break;
     case 'b-bal': copy('b', 'd', 'fc', 'fy'); break;
     case 't-bal': copy('bf', 'bw', 't', 'd', 'fc', 'fy'); if (!out.bw) put('bw', v.b); break;
-    case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db', 'wD', 'wL'); put('L', v.L || v.ln); if (!out.bw) put('bw', v.b); break;
+    case 't-req': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'Mu', 'db', 'wD', 'wL', 'S'); put('DLk', v.DL || v.SDL); put('LLk', v.LL); put('L', v.L || v.ln); if (!out.bw) put('bw', v.b); break;
     case 't-cap': copy('bf', 'bw', 't', 'd', 'fc', 'fy', 'As', 'n', 'db', 'S'); put('L', v.L || v.ln); put('DLk', v.DL); if (!out.bw) put('bw', v.b); break;
     case 'd-req': copy('b', 'd', 'dp', 'fc', 'fy', 'Mu', 'MDL', 'MLL', 'wD', 'wL'); put('L', v.L || v.ln); break;
     case 'd-cap': copy('b', 'd', 'dp', 'fc', 'fy', 'As', 'Asp'); break;
@@ -224,7 +224,7 @@ function analyze(text) {
   const sel = {};
   if (id === 'col-ax') { sel.type = flags.spiral ? 'spiral' : 'tied'; sel.shape = flags.circular ? 'circular' : 'rect'; }
   if (id === 'slender') { sel.curv = flags.double ? 'double' : 'single'; sel.trans = flags.trans ? 'yes' : 'no'; }
-  if (id === 't-cap') sel.pos = /exterior|end beam|edge beam|l-?beam|spandrel/.test(low) ? 'end' : 'int';
+  if (id === 't-cap' || id === 't-req') sel.pos = /exterior|end beam|edge beam|l-?beam|spandrel/.test(low) ? 'end' : 'int';
   if (id === 'd-req') sel.lim = flags.tc005 ? '0.005' : '0.004';
   if (id === 'dev') { sel.top = flags.top ? 'yes' : 'no'; sel.epoxy = flags.epoxy ? 'b' : 'none'; }
   return { id, values: out, selects: sel, src };

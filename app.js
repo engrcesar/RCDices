@@ -1,7 +1,7 @@
 /* RCD solver app shell */
 (function () {
 'use strict';
-const VERSION = '1.6.2';
+const VERSION = '1.7.0';
 const $ = id => document.getElementById(id);
 const { SOLVERS, CHAPTERS } = self.RCD;
 const AI = self.RCD_AI;
@@ -198,7 +198,7 @@ async function readPhotos() {
 const detPick = $('detPick');
 detPick.innerHTML = pick.innerHTML;
 let detected = null;
-const LBL = k => ({ DLk: 'DL', S: 'S', MDL: 'MDL', MLL: 'MLL', wD: 'wD', wL: 'wL', ln: 'ln', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
+const LBL = k => ({ DLk: 'DL', LLk: 'LL', sw: 'wbeam', S: 'S', MDL: 'MDL', MLL: 'MLL', wD: 'wD', wL: 'wL', ln: 'ln', fc: "f'c", dp: "d'", Asp: "A's", nb: 'bars', n: 'bars', db: 'db', ds: 'stirrup', Mu: 'Mu', Vu: 'Vu', Tu: 'Tu', Pu: 'Pu', Lu: 'Lu', SDL: 'SDL', LL: 'LL', DL: 'DL', fsa: 'fs,allow', fyt: 'fyt' }[k] || k);
 const KEEP = new Set(['legs', 'k', 'bdns', 'cover', 'dbt', 'ds', 'fsa', 'layers', 'alpha', 'bt', 'h_slab']);
 function plan(id, values, selects) {
   const s = SOLVERS.find(x => x.id === id), rows = [];
@@ -208,12 +208,17 @@ function plan(id, values, selects) {
     else if (KEEP.has(f.k) || (id === 'slab1' && f.k === 'h') || (id === 'slab2' && (f.k === 'alpha' || f.k === 'bt'))) rows.push({ f, val: f.def, st: f.opt && !f.def ? 'blank' : 'as' });
     else rows.push({ f, val: '', st: f.opt ? 'blank' : 'miss' });
   }
-  // need either Mu or the service moments
-  const mu = rows.find(r => r.f.k === 'Mu'), md = rows.find(r => r.f.k === 'MDL'), ml = rows.find(r => r.f.k === 'MLL');
-  const blank = k => { const r = rows.find(x => x.f.k === k); return !r || r.st === 'blank' || r.st === 'miss'; };
-  if (mu && md && ml && mu.st === 'blank' && md.st === 'blank' && ml.st === 'blank' && (blank('wD') && blank('wL'))) mu.st = 'miss';
-  const vu = rows.find(r => r.f.k === 'Vu');
-  if (vu && vu.st === 'blank' && blank('wD') && blank('wL')) vu.st = 'miss';
+  // need some load: Mu, service moments, kN/m loads or kPa floor loads. If none was found, show their boxes so one can be typed
+  const R = k => rows.find(x => x.f.k === k), has = k => { const r = R(k); return r && r.st !== 'blank' && r.st !== 'miss' && r.val !== '' && +r.val > 0; };
+  const mu = R('Mu');
+  if (mu && !['Mu', 'MDL', 'MLL', 'wD', 'wL', 'DLk', 'LLk'].some(has)) {
+    mu.st = 'miss';
+    for (const k of ['MDL', 'MLL', 'wD', 'wL', 'DLk', 'LLk']) { const r = R(k); if (r) { r.st = 'alt'; r.val = ''; } }
+  }
+  const vu = R('Vu');
+  if (vu && !['Vu', 'wD', 'wL'].some(has)) { vu.st = 'miss'; for (const k of ['ln', 'wD', 'wL']) { const r = R(k); if (r && !has(k)) { r.st = 'alt'; r.val = ''; } } }
+  const bf = R('bf');
+  if (bf && !has('bf') && !(has('L') && has('S'))) { bf.st = 'miss'; const s = R('S'); if (s && !has('S')) { s.st = 'alt'; s.val = ''; } }
   return rows;
 }
 function showDetect() {
@@ -231,8 +236,8 @@ function drawDetVals() {
   detected.extra = detected.extra || {};
   const rows = plan(detPick.value, Object.assign({}, detected.values, detected.extra), detected.selects);
   $('detVals').innerHTML = rows.filter(r => r.f.type === 'num' && r.st !== 'blank').map(r => {
-    const cls = r.st === 'miss' ? 'mv miss' : r.st === 'as' ? 'mv as' : 'mv';
-    const tip = r.st === 'miss' ? 'not found — enter it' : r.st === 'as' ? 'assumed default' : 'read from the text — tap to correct';
+    const cls = r.st === 'miss' ? 'mv miss' : r.st === 'as' || r.st === 'alt' ? 'mv as' : 'mv';
+    const tip = r.st === 'miss' ? 'not found — enter it' : r.st === 'alt' ? 'or enter this instead' : r.st === 'as' ? 'assumed default' : 'read from the text — tap to correct';
     return `<label class="${cls}" title="${tip}">${esc(LBL(r.f.k))} =<input id="m_${esc(r.f.k)}" data-k="${esc(r.f.k)}" type="number" inputmode="decimal" step="any" placeholder="?" value="${r.val === '' ? '' : esc(r3(r.val))}" aria-label="${esc(r.f.label)}">${r.f.unit ? `<small>${esc(r.f.unit)}</small>` : ''}</label>`;
   }).join('');
 }
@@ -273,7 +278,8 @@ function solveHere() {
   const miss = rows.filter(r => r.st === 'miss');
   if (miss.length) {
     drawDetVals();
-    $('photoMsg').textContent = `Not found in the text: ${miss.map(r => LBL(r.f.k)).join(', ')}. Enter ${miss.length > 1 ? 'them' : 'it'} above and tap Solve.`;
+    const alts = rows.filter(r => r.st === 'alt').map(r => LBL(r.f.k));
+    $('photoMsg').textContent = `Not found in the text: ${miss.map(r => LBL(r.f.k)).join(', ')}${alts.length ? ` (or enter ${alts.join(', ')})` : ''}. Fill it in above and tap Solve.`;
     const first = document.querySelector('#detVals .miss input'); if (first) { first.focus(); first.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     setStatus('Needs input');
     return false;

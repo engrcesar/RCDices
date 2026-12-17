@@ -95,9 +95,11 @@ function factoredMu(v) {
   if (v.Mu > 0) return { Mu: v.Mu, fromService: false };
   const D = v.MDL > 0 ? v.MDL : 0, L = v.MLL > 0 ? v.MLL : 0;
   if (D + L > 0) return { Mu: 1.2 * D + 1.6 * L, fromService: true, D, L };
-  const wD = v.wD > 0 ? v.wD : 0, wL = v.wL > 0 ? v.wL : 0, span = v.L > 0 ? v.L : 0, k = +v.mc > 0 ? +v.mc : 8;
-  if (wD + wL > 0 && span > 0) { const wu = 1.2 * wD + 1.6 * wL; return { Mu: wu * span * span / k, fromLoads: true, wD, wL, wu, span, k }; }
-  bad('Enter Mu, the service moments MDL and MLL, or the uniform loads wD, wL with the span L.');
+  let wD = v.wD > 0 ? v.wD : 0, wL = v.wL > 0 ? v.wL : 0, trib = null;
+  const span = v.L > 0 ? v.L : 0, k = +v.mc > 0 ? +v.mc : 8;
+  if (!(wD + wL > 0) && (v.DLk > 0 || v.LLk > 0) && v.S > 0) { trib = { DLk: v.DLk || 0, LLk: v.LLk || 0, S: v.S, sw: v.sw || 0 }; wD = trib.DLk * v.S + trib.sw; wL = trib.LLk * v.S; }
+  if (wD + wL > 0 && span > 0) { const wu = 1.2 * wD + 1.6 * wL; return { Mu: wu * span * span / k, fromLoads: true, wD, wL, wu, span, k, trib }; }
+  bad('Enter Mu, the service moments MDL and MLL, the uniform loads wD, wL (kN/m) with the span L, or the floor loads DL, LL (kPa) with the beam spacing S.');
 }
 function muStep(Dc, m) {
   if (m.fromService) {
@@ -105,6 +107,7 @@ function muStep(Dc, m) {
     Dc.eq(S`M_u = 1.2M_{DL} + 1.6M_{LL} = 1.2(${g(m.D)}) + 1.6(${g(m.L)}) = ${f3(m.Mu)}\ \text{kN·m}`);
   } else if (m.fromLoads) {
     Dc.step('Factored load and moment');
+    if (m.trib) Dc.eq(S`w_D = ${g(m.trib.DLk)}(${g(m.trib.S)})${m.trib.sw ? S` + ${g(m.trib.sw)}` : ''} = ${f3(m.wD)}\ \text{kN/m},\qquad w_L = ${g(m.trib.LLk)}(${g(m.trib.S)}) = ${f3(m.wL)}\ \text{kN/m}`);
     Dc.eq(S`w_u = 1.2w_D + 1.6w_L = 1.2(${g(m.wD)}) + 1.6(${g(m.wL)}) = ${f3(m.wu)}\ \text{kN/m}`);
     Dc.eq(S`M_u = \frac{w_u L^2}{${g(m.k)}} = \frac{${f3(m.wu)}(${g(m.span)})^2}{${g(m.k)}} = ${f3(m.Mu)}\ \text{kN·m}`);
   }
@@ -250,14 +253,14 @@ function tMn(c, bf, bw, t, d, fc, B1) {
 }
 
 function tbeamRequiredAs(v) {
-  need(v, ['bf', 'bw', 't', 'd', 'fc', 'fy']);
+  need(v, ['bw', 't', 'd', 'fc', 'fy']);
   const mu = factoredMu(v), Mu = mu.Mu;
-  const { bf, bw, t, d, fc, fy, db } = v;
-  if (bf < bw) bad('Flange width bf must be at least bw.');
+  let { bf, bw, t, d, fc, fy, db } = v;
   const B1 = beta1(fc);
   const D = new Doc('Required tension steel of a T-beam', 3, '3.2.1');
-  D.given([S`$b_f = ${g(bf)}$ mm, $b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, muGiven(mu)]);
+  D.given([(bf > bw ? S`$b_f = ${g(bf)}$ mm, ` : S`Spacing $S = ${g(v.S)}$ m (${v.pos === 'end' ? 'end' : 'interior'} beam), `) + S`$b_w = ${g(bw)}$ mm, $t = ${g(t)}$ mm, $d = ${g(d)}$ mm`, S`$f'_c = ${g(fc)}$ MPa → $\beta_1 = ${f3(B1)}$, $f_y = ${g(fy)}$ MPa`, muGiven(mu)]);
   D.req([S`Required tension steel area $A_s$`]);
+  if (!(bf > bw)) { if (v.L > 0 && v.S > 0) bf = flangeWidth(D, v); else bad('Enter bf, or the span L and beam spacing S to compute it.'); }
   muStep(D, mu);
   D.step('Solve for φMn,max');
   const cm = 3 / 7 * d, mx = tMn(cm, bf, bw, t, d, fc, B1), phm = 0.65 + 0.25 * (800 - fy) / (1000 - fy), Mmax = phm * mx.Mn / 1e6;
@@ -946,7 +949,7 @@ const SOLVERS = [
   { id: 'b-req', ch: 2, title: 'Rectangular beam: required As for Mu', fn: beamRequiredAs, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 350, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 25, { opt: true })] },
   { id: 'b-cap', ch: 2, title: 'Rectangular beam: φMn for given As', fn: beamCapacity, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 4, { opt: true }), num('db', 'Bar diameter', 'mm', 25, { opt: true })] },
   { id: 'b-bal', ch: 2, title: 'Rectangular beam: balanced and maximum steel', fn: beamBalanced, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), ...fcfy] },
-  { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or loads below)', 'kN·m', 500, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
+  { id: 't-req', ch: 3, title: 'T-beam: required As for Mu', fn: tbeamRequiredAs, f: [num('bf', 'bf (0 = compute from L and S)', 'mm', 900, { opt: true }), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('Mu', 'Mu (or loads below)', 'kN·m', 500, { opt: true }), num('S', 'Beam spacing S (c/c)', 'm', 0, { opt: true }), opt('pos', 'Beam position', [['int', 'Interior'], ['end', 'End (L-beam)']], 'int'), num('DLk', 'Floor dead load (with S)', 'kPa', 0, { opt: true }), num('LLk', 'Floor live load (with S)', 'kPa', 0, { opt: true }), num('sw', 'Beam weight not in DL (optional)', 'kN/m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), num('db', 'Bar diameter (optional)', 'mm', 28, { opt: true })] },
   { id: 't-cap', ch: 3, title: 'T-beam: φMn for given As', fn: tbeamCapacity, f: [num('bf', 'bf (0 = compute from L and S)', 'mm', 900, { opt: true }), num('bw', 'bw (web)', 'mm', 300), num('t', 't (flange)', 'mm', 100), num('d', 'd', 'mm', 500), ...fcfy, num('As', 'As (or bars below)', 'mm²', 0, { opt: true }), num('n', 'Number of bars', '', 6, { opt: true }), num('db', 'Bar diameter', 'mm', 28, { opt: true }), num('L', 'Span L', 'm', 0, { opt: true }), num('S', 'Beam spacing S (c/c)', 'm', 0, { opt: true }), opt('pos', 'Beam position', [['int', 'Interior'], ['end', 'End (L-beam)']], 'int'), num('DLk', 'Total dead load (for max live load)', 'kPa', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['10', '10'], ['11', '11'], ['14', '14'], ['16', '16']], '8')] },
   { id: 't-bal', ch: 3, title: 'T-beam: balanced and maximum steel', fn: tbeamBalanced, f: [num('bf', 'bf (flange)', 'mm', 900), num('bw', 'bw (web)', 'mm', 310), num('t', 't (flange)', 'mm', 110), num('d', 'd', 'mm', 460), num('fc', "f'c", 'MPa', 20.7), num('fy', 'fy', 'MPa', 414)] },
   { id: 'd-req', ch: 3, title: "Doubly reinforced: As and A's for Mu", fn: doublyRequired, f: [num('b', 'b', 'mm', 300), num('d', 'd', 'mm', 500), num('dp', "d'", 'mm', 65), ...fcfy, num('Mu', 'Mu (or service moments below)', 'kN·m', 600, { opt: true }), num('MDL', 'Service dead load moment MDL', 'kN·m', 0, { opt: true }), num('MLL', 'Service live load moment MLL', 'kN·m', 0, { opt: true }), num('L', 'Span L (for uniform loads)', 'm', 0, { opt: true }), num('wD', 'Uniform dead load wD', 'kN/m', 0, { opt: true }), num('wL', 'Uniform live load wL', 'kN/m', 0, { opt: true }), opt('mc', 'Mu = wuL²/…', [['8', '8 (simple span)'], ['2', '2 (cantilever)'], ['9', '9'], ['10', '10'], ['11', '11'], ['12', '12'], ['14', '14'], ['16', '16']], '8'), opt('lim', 'Singly reinforced portion limited to', [['0.004', 'ρmax, εt = 0.004 (book)'], ['0.005', 'εt = 0.005, tension-controlled φ = 0.90']], '0.004')] },
